@@ -1,0 +1,9 @@
+ObraStock application source
+
+Copyright (C) 2026 ObraStock contributors
+
+Except where a file or component says otherwise, the ObraStock application source is licensed under the GNU Affero General Public License, version 3 or any later version (SPDX: AGPL-3.0-or-later). See LICENSE.
+
+The SheetJS browser library in vendor/xlsx.full.min.js is a separate third-party component under Apache License 2.0; see vendor/SHEETJS-LICENSE.txt. The project license does not change that component's license.
+
+The license covers software and documentation source, not the user's private inventory, Dropbox files, attachments, OAuth tokens, or other account data. Those are not included in this public source package.

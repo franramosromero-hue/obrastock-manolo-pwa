@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'">
+  <meta name="color-scheme" content="dark light">
+  <title>ObraStock · Código y licencia</title>
+  <style>
+    :root{color-scheme:dark;background:#0c1218;color:#e7edf0;font:16px/1.55 system-ui,-apple-system,sans-serif}body{max-width:850px;margin:0 auto;padding:32px 20px}h1,h2{line-height:1.2}h1{font-size:clamp(1.7rem,4vw,2.5rem)}h2{margin-top:2rem;font-size:1.2rem}p,li{color:#c2cdd2}a{color:#70dbc5}a:hover{text-decoration-thickness:2px}.card{border:1px solid #30404a;background:#151f2a;border-radius:14px;padding:20px;margin:18px 0}.links{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px}.links a{display:block;padding:9px 11px;border:1px solid #30404a;border-radius:8px;text-decoration:none;overflow-wrap:anywhere}.muted{font-size:.9rem;color:#91a1aa}.back{display:inline-block;margin-top:20px}
+  </style>
+</head>
+<body>
+  <h1>ObraStock · Código y licencia</h1>
+  <section class="card">
+    <h2>Licencia del proyecto</h2>
+    <p class="muted">Copyright © 2026 ObraStock contributors.</p>
+    <p>El código de ObraStock se ofrece bajo la <strong>GNU Affero General Public License, versión 3 o cualquier versión posterior (AGPL-3.0-or-later)</strong>. Permite usar, copiar y modificar el programa bajo sus condiciones. Si publicas una versión modificada para que otras personas la utilicen por red, debes ofrecer a quienes la usan acceso gratuito al código fuente correspondiente de esa versión.</p>
+    <p>El programa se ofrece sin garantía, hasta donde permite la ley. Lee el texto completo de la licencia antes de redistribuir o desplegar una versión modificada.</p>
+    <div class="links">
+      <a href="./LICENSE">Leer LICENSE · AGPL</a>
+      <a href="./COPYRIGHT">Avisos de copyright y alcance</a>
+      <a href="./README.md">README del proyecto</a>
+    </div>
+  </section>
+  <section class="card">
+    <h2>Archivos fuente de esta versión</h2>
+    <p>La fuente correspondiente a esta edición está publicada junto con el sitio. Un fork que despliegue modificaciones debe enlazar la fuente de su propia versión.</p>
+    <div class="links">
+      <a href="./index.html">index.html · interfaz y marcado</a>
+      <a href="./app.js">app.js · interfaz y acciones</a>
+      <a href="./storage.js">storage.js · almacenamiento y Dropbox</a>
+      <a href="./style.css">style.css · estilos generales</a>
+      <a href="./settings.css">settings.css · ajustes</a>
+      <a href="./sw.js">sw.js · service worker</a>
+      <a href="./manifest.webmanifest">manifest.webmanifest</a>
+      <a href="./icon-192.png">Icono PWA 192 px</a>
+      <a href="./icon-512.png">Icono PWA 512 px</a>
+      <a href="./apple-touch-icon.png">Icono Apple Touch</a>
+      <a href="./tests/test_storage.cjs">Prueba de XLSX y movimientos</a>
+      <a href="./tests/test_dropbox_store.cjs">Prueba simulada de Dropbox y OAuth</a>
+    </div>
+  </section>
+  <section class="card">
+    <h2>Componente de terceros</h2>
+    <p><code>vendor/xlsx.full.min.js</code> es SheetJS Community Edition y conserva su licencia Apache 2.0, separada de la licencia de ObraStock.</p>
+    <div class="links">
+      <a href="./vendor/xlsx.full.min.js">SheetJS incluido</a>
+      <a href="./vendor/SHEETJS-LICENSE.txt">Licencia Apache 2.0 de SheetJS</a>
+    </div>
+    <p class="muted">La licencia de software no cubre el inventario privado de Dropbox, los adjuntos, los tokens OAuth ni otros datos de las cuentas. Estos no se incluyen en este sitio.</p>
+  </section>
+  <a class="back" href="./">← Volver a ObraStock</a>
+</body>
+</html>

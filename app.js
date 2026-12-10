@@ -1,0 +1,1244 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later
+ * ObraStock PWA independiente; los datos se leen y guardan en el libro XLSX de Dropbox.
+ */
+const $ = (selector, root = document) => root.querySelector(selector);
+const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+
+let state = { locations: [], tools: [], movements: [], summary: {}, import_notes: [] };
+let currentPage = 'dashboard';
+let inventoryFilters = { query: '', location: '', tracking: 'all', status: 'active' };
+let movementQuery = '';
+let startupAlertHandled = false;
+let accessGateOpen = false;
+let modalCanClose = true;
+let hasLoadedState = false;
+let lastUserActivity = Date.now();
+let idleLockTimer = null;
+let localUnlocked = !window.ObraStore?.getPrefs().localPassword;
+let loadError = '';
+let workbookLoaded = false;
+const ACCESS_IDLE_MS = 30 * 60 * 1000;
+
+const PAGE_INFO = {
+  dashboard: ['Resumen', 'Una vista rápida de las herramientas, las obras y los avisos pendientes.'],
+  inventory: ['Inventario', 'Busca fichas, comprueba ubicaciones y registra movimientos de máquinas o stock.'],
+  locations: ['Localizaciones', 'Administra almacenes, talleres y obras en una única lista.'],
+  movements: ['Movimientos', 'Historial de entradas, salidas, traslados y bajas.'],
+  queries: ['Consultas', 'Consulta la ubicación actual, el historial o lo que había en un lugar en una fecha concreta.'],
+  settings: ['Configuración', 'Dropbox, copias de seguridad, aspecto y bloqueo local de esta instalación.'],
+};
+
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[ch]));
+}
+function normalize(value) {
+  return String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+}
+function todayISO() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+}
+function formatDate(value) {
+  if (!value) return '—';
+  const text = String(value);
+  const match = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (match) return `${match[3]}/${match[2]}/${match[1]}`;
+  return text;
+}
+function formatNumber(value) {
+  const number = Number(value || 0);
+  return new Intl.NumberFormat('es-ES', { maximumFractionDigits: 2 }).format(number);
+}
+function locationName(id) {
+  if (id === null || id === undefined || id === '') return 'Sin ubicación';
+  return state.locations.find(loc => String(loc.id) === String(id))?.name || 'Localización archivada';
+}
+function getTool(id) { return state.tools.find(tool => String(tool.id) === String(id)); }
+function getLocation(id) { return state.locations.find(loc => String(loc.id) === String(id)); }
+function activeLocations() { return state.locations.filter(loc => loc.active); }
+function kindLabel(kind) {
+  return ({ almacen:'Almacén', taller:'Taller', obra:'Obra', otro:'Otro lugar' })[kind] || 'Localización';
+}
+function movementLabel(kind) {
+  return ({ alta:'Alta / asignación', traslado:'Traslado', entrada:'Entrada de stock', salida:'Salida de stock', baja:'Baja' })[kind] || kind || 'Movimiento';
+}
+function toolSubtitle(tool) {
+  const details = [tool.brand, tool.model].filter(Boolean).join(' ');
+  const serial = tool.serial ? `Serie ${tool.serial}` : '';
+  return [tool.category || tool.name, details, serial].filter(Boolean).join(' · ');
+}
+function stockTotalAtWork() {
+  let total = 0;
+  const workIds = new Set(state.locations.filter(l => l.kind === 'obra').map(l => String(l.id)));
+  state.tools.filter(t => t.active).forEach(tool => {
+    if (tool.tracking_type === 'individual') {
+      if (tool.current_location_id !== null && workIds.has(String(tool.current_location_id))) total += 1;
+    } else {
+      Object.entries(tool.stock_by_location || {}).forEach(([id, qty]) => { if (workIds.has(String(id))) total += Number(qty || 0); });
+    }
+  });
+  return total;
+}
+function locationCounts(locationId) {
+  let individual = 0, quantity = 0;
+  state.tools.filter(t => t.active).forEach(tool => {
+    if (tool.tracking_type === 'individual' && String(tool.current_location_id) === String(locationId)) individual += 1;
+    if (tool.tracking_type === 'cantidad') quantity += Number((tool.stock_by_location || {})[String(locationId)] || 0);
+  });
+  return { individual, quantity, total: individual + quantity };
+}
+function typeBadge(tool) {
+  const isQty = tool.tracking_type === 'cantidad';
+  return `<span class="kind-chip ${isQty ? 'quantity' : 'individual'}">${isQty ? 'Por cantidad' : 'Individual'}</span>`;
+}
+function locationChip(name) {
+  if (!name || name === 'Sin ubicación') return `<span class="location-chip"><span class="chip-dot" style="background:#82929d"></span>Sin ubicación</span>`;
+  return `<span class="location-chip"><span class="chip-dot"></span>${escapeHtml(name)}</span>`;
+}
+function statIcon(name) {
+  const icons = {
+    tools:'<svg viewBox="0 0 24 24"><path d="M14.5 6.5a5 5 0 0 0-6.8 6.8L3 18l3 3 4.7-4.7a5 5 0 0 0 6.8-6.8l-3 3-3-3z"/><path d="m16 4 4 4"/></svg>',
+    quantity:'<svg viewBox="0 0 24 24"><path d="m4 7 8-4 8 4v10l-8 4-8-4z"/><path d="m4 7 8 4 8-4M12 11v10"/></svg>',
+    work:'<svg viewBox="0 0 24 24"><path d="M3 20h18M5 20V8l7-4 7 4v12M9 20v-5h6v5"/><path d="M9 10h.01M15 10h.01"/></svg>',
+    locations:'<svg viewBox="0 0 24 24"><path d="M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg>',
+  };
+  return icons[name] || '';
+}
+function header(title, subtitle, actions = '') {
+  return `<div class="page-header"><div class="page-heading"><h1>${escapeHtml(title)}</h1><p>${escapeHtml(subtitle)}</p></div><div class="header-actions">${actions}</div></div>`;
+}
+function actionButton(label, action, id = '', cls = 'button button-secondary', title = '') {
+  return `<button type="button" class="${cls}" data-action="${escapeHtml(action)}" ${id !== '' ? `data-id="${escapeHtml(id)}"` : ''} ${title ? `title="${escapeHtml(title)}"` : ''}>${escapeHtml(label)}</button>`;
+}
+function locationOptions(selected = '', includeInactive = false, allLabel = '') {
+  const locs = includeInactive ? state.locations : activeLocations();
+  let options = allLabel ? `<option value="">${escapeHtml(allLabel)}</option>` : '';
+  options += locs.map(loc => `<option value="${loc.id}" ${String(loc.id) === String(selected) ? 'selected' : ''}>${escapeHtml(loc.name)}${loc.active ? '' : ' · Inactiva'}</option>`).join('');
+  return options;
+}
+
+async function postAction(action, data = {}) {
+  return window.ObraStore.action(action, data);
+}
+function updateConnectionStatus() {
+  const auth = window.ObraStore?.getAuth();
+  const connected = !!auth?.access_token;
+  const label = $('#connectionLabel');
+  const dot = $('#connectionDot');
+  const db = $('#dbFileName');
+  const footer = $('#footerDb');
+  const lock = $('#lockBtn');
+  if (label) label.textContent = connected ? `Dropbox · ${auth.account?.name?.display_name || auth.account?.email || 'Conectado'}` : 'Dropbox sin conectar';
+  if (dot) dot.classList.toggle('offline', !connected);
+  const filename = window.ObraStore?.workbookPath()?.split('/').pop() || 'Modelo_inventario.xlsx';
+  if (db) db.textContent = filename;
+  if (footer) footer.textContent = `Base compartida · ${filename}`;
+  if (lock) lock.classList.toggle('hidden', !window.ObraStore?.getPrefs().localPassword);
+}
+function applyTheme(theme) {
+  const selected = theme === 'light' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = selected;
+  const color = selected === 'light' ? '#f4f7f8' : '#0c1218';
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', color);
+  document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]')?.setAttribute('content', selected === 'light' ? 'default' : 'black-translucent');
+}
+function emptyAppState() { return { locations:[], tools:[], movements:[], summary:{}, import_notes:[] }; }
+function showLocalUnlock() {
+  if (accessGateOpen) return;
+  accessGateOpen = true;
+  if (idleLockTimer) clearTimeout(idleLockTimer);
+  state = emptyAppState();
+  hasLoadedState = false;
+  const root = $('#pageRoot');
+  if (root) root.innerHTML = `<div class="empty-state"><div class="empty-mark">🔒</div><strong>ObraStock está bloqueada en este dispositivo</strong><p>Introduce la contraseña local configurada para esta instalación. La configuración de la app no se comparte entre dispositivos.</p></div>`;
+  openModal({
+    title:'Desbloquear ObraStock', description:'Contraseña local de esta instalación.',
+    body:`<div class="form-field"><label for="localUnlockPassword">Contraseña local</label><input id="localUnlockPassword" name="password" type="password" autocomplete="current-password" required></div>`,
+    submitText:'Desbloquear', closeable:false, kicker:'BLOQUEO LOCAL',
+    onSubmit:async fd => {
+      if (!await verifyLocalPassword(String(fd.get('password') || ''))) throw new Error('La contraseña local no es correcta.');
+      localUnlocked = true;
+      return 'Instalación desbloqueada.';
+    }
+  });
+}
+function lockLocalApp() {
+  if (!window.ObraStore?.getPrefs().localPassword) { toast('La contraseña local está desactivada en esta instalación.', 'error'); return; }
+  localUnlocked = false;
+  state = emptyAppState();
+  hasLoadedState = false;
+  if (idleLockTimer) clearTimeout(idleLockTimer);
+  showLocalUnlock();
+}
+function resetIdleLockTimer() {
+  if (idleLockTimer) clearTimeout(idleLockTimer);
+  if (!hasLoadedState || accessGateOpen || !window.ObraStore?.getPrefs().localPassword) return;
+  lastUserActivity = Date.now();
+  idleLockTimer = window.setTimeout(() => {
+    if (Date.now() - lastUserActivity >= ACCESS_IDLE_MS) lockLocalApp();
+    else resetIdleLockTimer();
+  }, ACCESS_IDLE_MS);
+}
+function noteUserActivity() {
+  if (hasLoadedState && !accessGateOpen) resetIdleLockTimer();
+}
+function checkIdleWhenVisible() {
+  if (document.hidden || !hasLoadedState || accessGateOpen || !window.ObraStore?.getPrefs().localPassword) return;
+  if (Date.now() - lastUserActivity >= ACCESS_IDLE_MS) lockLocalApp();
+  else if (!idleLockTimer) resetIdleLockTimer();
+}
+async function loadState(options = {}) {
+  const prefs = window.ObraStore.getPrefs();
+  applyTheme(prefs.theme);
+  updateConnectionStatus();
+  if (prefs.localPassword && !localUnlocked) { showLocalUnlock(); return; }
+  if (!window.ObraStore.getAuth()?.access_token) {
+    state = emptyAppState();
+    hasLoadedState = true;
+    workbookLoaded = false;
+    loadError = '';
+    currentPage = 'settings';
+    renderPage();
+    return;
+  }
+  try {
+    const payload = options.useCurrent && window.ObraStore.getState() ? window.ObraStore.getState() : await window.ObraStore.loadWorkbook();
+    state = payload;
+    hasLoadedState = true;
+    workbookLoaded = true;
+    loadError = '';
+    resetIdleLockTimer();
+    const navCount = $('#navInventoryCount');
+    if (navCount) navCount.textContent = String(payload.tools.filter(t => t.active).length);
+    if (!PAGE_INFO[currentPage]) currentPage = 'dashboard';
+    renderPage();
+    updateConnectionStatus();
+    if (!startupAlertHandled) {
+      startupAlertHandled = true;
+      window.setTimeout(showExpiryAlert, 180);
+    }
+  } catch (error) {
+    state = emptyAppState();
+    hasLoadedState = true;
+    workbookLoaded = false;
+    loadError = error.message || 'No se pudo leer el libro de Dropbox.';
+    currentPage = 'settings';
+    renderPage();
+    updateConnectionStatus();
+    if (!options.silent) toast(loadError, 'error');
+  }
+}
+function toast(message, type = 'success') {
+  const region = $('#toastRegion');
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  el.innerHTML = `<span class="toast-mark">${type === 'error' ? '!' : '✓'}</span><span class="toast-text">${escapeHtml(message)}</span>`;
+  region.appendChild(el);
+  setTimeout(() => el.remove(), 4600);
+}
+function showPage(page) {
+  if (!PAGE_INFO[page]) return;
+  if (page !== 'settings' && !window.ObraStore?.getAuth()?.access_token) page = 'settings';
+  currentPage = page;
+  $$('.nav-button').forEach(button => button.classList.toggle('active', button.dataset.page === page));
+  renderPage();
+  if (window.innerWidth < 780) window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+function renderPage() {
+  const root = $('#pageRoot');
+  if (!state.tools) return;
+  $$('.nav-button').forEach(button => button.classList.toggle('active', button.dataset.page === currentPage));
+  if (currentPage === 'dashboard') root.innerHTML = renderDashboard();
+  else if (currentPage === 'inventory') root.innerHTML = renderInventory();
+  else if (currentPage === 'locations') root.innerHTML = renderLocations();
+  else if (currentPage === 'movements') root.innerHTML = renderMovements();
+  else if (currentPage === 'queries') root.innerHTML = renderQueries();
+  else if (currentPage === 'settings') root.innerHTML = renderSettings();
+  if (currentPage === 'inventory') renderInventoryRows();
+  if (currentPage === 'movements') renderMovementRows();
+  hydrateDropboxLinks(root);
+}
+
+function renderSettings() {
+  const prefs = window.ObraStore.getPrefs();
+  const auth = window.ObraStore.getAuth();
+  const connected = !!auth?.access_token;
+  const missingBook = /No encuentro ese archivo o carpeta|path\/not_found/i.test(loadError);
+  const redirect = new URL(window.location.href); redirect.search = ''; redirect.hash = '';
+  const redirectValue = redirect.href;
+  const connectionLine = connected
+    ? `<div class="connection-summary connected"><span class="status-dot"></span><span><strong>Conectado en este dispositivo</strong><small>${escapeHtml(auth.account?.name?.display_name || auth.account?.email || 'Cuenta Dropbox autorizada')}</small></span></div>`
+    : `<div class="connection-summary"><span class="status-dot offline"></span><span><strong>Dropbox aún no está conectado</strong><small>La autorización se realiza por separado en cada dispositivo.</small></span></div>`;
+  const errorLine = loadError ? `<div class="inline-info ${missingBook ? '' : 'warn'}" style="margin:10px 0"><span class="info-badge">${missingBook ? 'i' : '!'}</span><span>${escapeHtml(loadError)}</span></div>` : '';
+  const connectButtons = connected
+    ? `<button class="button button-secondary" data-action="dropbox-sync" type="button">Sincronizar ahora</button><button class="button button-quiet" data-action="dropbox-disconnect" type="button">Desconectar este dispositivo</button>`
+    : `<button class="button button-primary" data-action="dropbox-connect" type="button">Conectar con Dropbox</button>`;
+  const createButton = connected && missingBook
+    ? `<button class="button button-secondary" data-action="dropbox-create-workbook" type="button">Crear un libro vacío aquí</button>` : '';
+  const themeButton = theme => `<button class="theme-choice ${prefs.theme === theme ? 'selected' : ''}" data-action="set-theme" data-theme="${theme}" type="button" aria-pressed="${prefs.theme === theme}"><span class="theme-preview ${theme}"></span><span>${theme === 'dark' ? 'Oscuro' : 'Claro'}</span></button>`;
+  const passStatus = prefs.localPassword ? 'Activa en este dispositivo' : 'Desactivada en este dispositivo';
+  return `${header('Configuración', PAGE_INFO.settings[1])}
+    <div class="settings-grid">
+      <section class="panel settings-card settings-card-wide">
+        <div class="settings-card-heading"><div class="settings-card-icon">☁</div><div><h2>Dropbox y libro de datos</h2><p>Este dispositivo se conecta directamente a Dropbox; no depende del Mac.</p></div></div>
+        ${connectionLine}${errorLine}
+        <form id="appSettingsForm" class="settings-form">
+          <div class="form-grid">
+            <div class="form-section-title">Conexión de esta instalación</div>
+            ${field('Dropbox App Key', 'appKey', prefs.appKey, { full:true, placeholder:'La clave pública de la aplicación Dropbox', help:'No es la contraseña de Dropbox. Es el identificador público de la app que se registra una vez en Dropbox Developers.' })}
+            <div class="form-field full"><label>URL de retorno OAuth que debes registrar en Dropbox</label><input type="text" value="${escapeHtml(redirectValue)}" readonly><small>Se calcula automáticamente con la dirección HTTPS publicada de ObraStock.</small></div>
+            ${field('Ruta del libro XLSX', 'workbookPath', prefs.workbookPath, { full:true, required:true, help:'Con «App Folder», empieza por / y la ruta es relativa a la carpeta privada de la app. Con «Full Dropbox», usa la ruta absoluta, por ejemplo /Aplicacion_Manolo/Modelo_inventario.xlsx.' })}
+            ${field('Carpeta de adjuntos', 'attachmentsPath', prefs.attachmentsPath, { full:true, required:true, help:'Ruta dentro de la zona a la que Dropbox dio permiso. Las imágenes y PDF se guardan aquí.' })}
+            <div class="form-field full"><div class="inline-info"><span class="info-badge">i</span><span>La conexión de Dropbox que habilitaste para este chat no se transfiere a la aplicación. Cada iPad/Mac autoriza su propio acceso con OAuth. Se recomienda registrar la app con acceso «App Folder» para que solo pueda ver sus archivos.</span></div></div>
+            <div class="form-section-title">Copias de seguridad en Dropbox</div>
+            ${selectField('Cuándo crear copias', 'backupPolicy', `<option value="manual" ${prefs.backupPolicy==='manual'?'selected':''}>Solo cuando pulse «Copia de seguridad»</option><option value="before_each" ${prefs.backupPolicy==='before_each'?'selected':''}>Antes de cada cambio</option><option value="daily" ${prefs.backupPolicy==='daily'?'selected':''}>Diaria, al guardar el primer cambio del día</option><option value="weekly" ${prefs.backupPolicy==='weekly'?'selected':''}>Semanal, al guardar el primer cambio de la semana</option>`, { help:'Las copias automáticas se hacen mientras la app está abierta y conectada. Incluyen el libro y los adjuntos referenciados.' })}
+            ${field('Carpeta de copias', 'backupPath', prefs.backupPath, { required:true, help:'Se crea si no existe.' })}
+            ${field('Conservar últimas copias', 'retention', String(prefs.retention), { type:'number', min:'0', step:'1', help:'Escribe 0 para conservar todas; si indicas un límite, las copias más antiguas se eliminarán al superarlo.' })}
+          </div>
+          <div class="settings-form-footer"><span class="field-help">La configuración de Dropbox y las copias es independiente en cada dispositivo.</span><button class="button button-primary" type="submit">Guardar configuración</button></div>
+        </form>
+        <div class="settings-actions">${connectButtons}${createButton}<button class="button button-quiet" data-action="backup" type="button">Crear copia ahora</button></div>
+      </section>
+
+      <section class="panel settings-card">
+        <div class="settings-card-heading"><div class="settings-card-icon">◐</div><div><h2>Aspecto</h2><p>Se guarda solo en este navegador/dispositivo.</p></div></div>
+        <div class="theme-choices">${themeButton('dark')}${themeButton('light')}</div>
+      </section>
+
+      <section class="panel settings-card">
+        <div class="settings-card-heading"><div class="settings-card-icon">🔒</div><div><h2>Contraseña local</h2><p>Bloquea esta instalación, sin cambiar la autorización de Dropbox.</p></div></div>
+        <div class="connection-summary ${prefs.localPassword ? 'connected' : ''}"><span class="status-dot ${prefs.localPassword ? '' : 'offline'}"></span><span><strong>${passStatus}</strong><small>El bloqueo se activa tras 30 minutos sin actividad.</small></span></div>
+        <div class="settings-actions"><button class="button button-secondary" data-action="local-password" type="button">${prefs.localPassword ? 'Cambiar o quitar contraseña' : 'Activar contraseña local'}</button></div>
+        <div class="inline-info warn" style="margin-top:12px"><span class="info-badge">!</span><span>Es un bloqueo local para evitar accesos casuales. No sustituye la seguridad de Dropbox ni cifra el contenido de la cuenta.</span></div>
+      </section>
+
+      <section class="panel settings-card">
+        <div class="settings-card-heading"><div class="settings-card-icon">⇄</div><div><h2>Cómo se comparte</h2><p>Un mismo libro, instalaciones independientes.</p></div></div>
+        <ul class="settings-list"><li>El Excel y los adjuntos se guardan en Dropbox.</li><li>Cada dispositivo conserva su propio tema, autorización y contraseña local.</li><li>Usad solo un dispositivo a la vez; al guardar se comprueba la revisión de Dropbox para evitar pisar cambios.</li><li>Para sincronizar, el dispositivo necesita conexión a Internet y Dropbox disponible.</li></ul>
+      </section>
+
+      <section class="panel settings-card settings-card-wide">
+        <div class="settings-card-heading"><div class="settings-card-icon">§</div><div><h2>Código fuente y licencia</h2><p>ObraStock se distribuye bajo GNU AGPL versión 3 o cualquier versión posterior.</p></div></div>
+        <p class="license-copy">Copyright © 2026 ObraStock contributors. Si publicas una versión modificada para que otras personas la utilicen por red, ofrece a sus usuarios acceso gratuito al código fuente correspondiente. El programa se ofrece sin garantía. La licencia no cubre tu inventario privado, adjuntos ni tokens de Dropbox.</p>
+        <div class="settings-actions"><a class="button button-secondary" href="./source.html">Ver código fuente y licencia</a></div>
+      </section>
+    </div>`;
+}
+function bytesToBase64Url(bytes) {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function base64UrlToBytes(value) {
+  const padded = String(value || '').replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((String(value || '').length + 3) % 4);
+  return Uint8Array.from(atob(padded), c => c.charCodeAt(0));
+}
+async function hashLocalPassword(password, salt = null, iterations = 210000) {
+  if (!crypto?.subtle) throw new Error('El bloqueo local necesita abrir la app en HTTPS.');
+  const saltBytes = salt ? base64UrlToBytes(salt) : crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name:'PBKDF2', salt:saltBytes, iterations, hash:'SHA-256' }, key, 256);
+  return { salt:bytesToBase64Url(saltBytes), hash:bytesToBase64Url(new Uint8Array(bits)), iterations };
+}
+async function verifyLocalPassword(password) {
+  const saved = window.ObraStore.getPrefs().localPassword;
+  if (!saved?.salt || !saved?.hash) return false;
+  const result = await hashLocalPassword(password, saved.salt, Number(saved.iterations) || 210000);
+  const expected = base64UrlToBytes(saved.hash), actual = base64UrlToBytes(result.hash);
+  if (expected.length !== actual.length) return false;
+  let diff = 0;
+  for (let i = 0; i < expected.length; i++) diff |= expected[i] ^ actual[i];
+  return diff === 0;
+}
+function openLocalPasswordSettings() {
+  const existing = window.ObraStore.getPrefs().localPassword;
+  const body = `<div class="inline-info" style="margin-bottom:12px"><span class="info-badge">i</span><span>${existing ? 'Introduce la contraseña actual. Deja la contraseña nueva vacía para desactivar el bloqueo; escribe una nueva para cambiarla.' : 'La contraseña solo se aplica a esta instalación. Deja la app sin contraseña si no quieres bloquearla.'}</span></div>
+    <div class="form-grid">${existing ? field('Contraseña actual', 'currentPassword', '', { type:'password', required:true, full:true }) : ''}
+      ${field(existing ? 'Nueva contraseña (opcional)' : 'Nueva contraseña', 'newPassword', '', { type:'password', full:true, help:'Si la activas, usa al menos 10 caracteres.' })}
+      ${field('Repite la nueva contraseña', 'confirmPassword', '', { type:'password', full:true })}</div>`;
+  openModal({ title:existing ? 'Cambiar bloqueo local' : 'Activar bloqueo local', description:'Se configura solo en este dispositivo.', body, submitText:'Guardar', kicker:'CONFIGURACIÓN LOCAL', onSubmit:async fd => {
+    const prefs = window.ObraStore.getPrefs();
+    if (prefs.localPassword && !await verifyLocalPassword(String(fd.get('currentPassword') || ''))) throw new Error('La contraseña actual no es correcta.');
+    const next = String(fd.get('newPassword') || '');
+    if (!next) {
+      if (!prefs.localPassword) throw new Error('Escribe una contraseña nueva o cierra esta ventana para no activar el bloqueo.');
+      window.ObraStore.savePrefs({ localPassword:null });
+      localUnlocked = true;
+      updateConnectionStatus();
+      return 'Contraseña local desactivada en este dispositivo.';
+    }
+    if (next.length < 10 || next.length > 256 || !next.trim()) throw new Error('La contraseña debe tener al menos 10 caracteres.');
+    if (next !== String(fd.get('confirmPassword') || '')) throw new Error('Las dos contraseñas nuevas no coinciden.');
+    const credential = await hashLocalPassword(next);
+    window.ObraStore.savePrefs({ localPassword:credential });
+    localUnlocked = true;
+    updateConnectionStatus();
+    resetIdleLockTimer();
+    return 'Contraseña local guardada en este dispositivo.';
+  }});
+}
+async function hydrateDropboxLinks(root = document) {
+  if (!window.ObraStore?.getAuth()?.access_token) return;
+  const targets = [...root.querySelectorAll('[data-dropbox-link],[data-dropbox-image]')];
+  const paths = [...new Set(targets.map(el => el.dataset.dropboxLink || el.dataset.dropboxImage).filter(Boolean))];
+  await Promise.all(paths.map(async path => {
+    try {
+      const link = await window.ObraStore.fileLink(path);
+      for (const el of targets) {
+        if ((el.dataset.dropboxLink || el.dataset.dropboxImage) !== path) continue;
+        if (el.hasAttribute('data-dropbox-link')) el.href = link;
+        if (el.hasAttribute('data-dropbox-image')) el.src = link;
+      }
+    } catch (_) { /* el adjunto seguirá mostrándose con su nombre aunque el enlace no esté disponible */ }
+  }));
+}
+
+function renderImportNotes() {
+  if (!state.import_notes?.length) return '';
+  return `<div class="callout"><strong>Antes de empezar:</strong> algunos datos de origen necesitan revisión.
+    <ul>${state.import_notes.map(note => `<li>${escapeHtml(note)}</li>`).join('')}</ul>
+  </div>`;
+}
+function renderDashboard() {
+  const activeIndividuals = state.tools.filter(t => t.active && t.tracking_type === 'individual');
+  const activeQty = state.tools.filter(t => t.active && t.tracking_type === 'cantidad');
+  const qtyTotal = activeQty.reduce((sum, tool) => sum + Number(tool.total_stock || 0), 0);
+  const lowStock = activeQty.filter(t => t.low_stock);
+  const overdue = activeIndividuals.filter(t => t.due_date && t.due_date < todayISO());
+  const expired = activeIndividuals.filter(t => t.expired);
+  const alerts = [];
+  expired.forEach(tool => alerts.push(`<div class="alert-item"><span class="alert-symbol red">!</span><div><strong>Caducada: ${escapeHtml(tool.name)}${tool.code ? ` · ${escapeHtml(tool.code)}` : ''}</strong><span>Fecha de caducidad: ${formatDate(tool.expiry_date)}. Revisa el aviso de inicio y decide si debe seguir supervisándose.</span></div></div>`));
+  lowStock.forEach(tool => alerts.push(`<div class="alert-item"><span class="alert-symbol">!</span><div><strong>Stock bajo: ${escapeHtml(tool.name)}</strong><span>Quedan ${formatNumber(tool.total_stock)} ${escapeHtml(tool.unit)} en total; mínimo configurado: ${formatNumber(tool.minimum_stock)}.</span></div></div>`));
+  overdue.forEach(tool => alerts.push(`<div class="alert-item"><span class="alert-symbol red">↩</span><div><strong>Devolución vencida: ${escapeHtml(tool.name)}${tool.code ? ` · ${escapeHtml(tool.code)}` : ''}</strong><span>Prevista para ${formatDate(tool.due_date)}${tool.responsible ? ` · Responsable: ${escapeHtml(tool.responsible)}` : ''}.</span></div></div>`));
+  const currentLocations = state.locations.filter(loc => loc.active);
+  const locationCards = currentLocations.map(loc => {
+    const counts = locationCounts(loc.id);
+    return `<div class="location-summary-card">
+      <div class="location-summary-top"><div style="min-width:0"><div class="location-summary-name">${escapeHtml(loc.name)}</div><div class="location-summary-kind">${escapeHtml(kindLabel(loc.kind))}</div></div><div class="location-summary-count">${formatNumber(counts.total)} <small>en total</small></div></div>
+      <div class="location-summary-foot"><span><i class="location-mini-dot"></i>${counts.individual} identificadas</span><span>${formatNumber(counts.quantity)} uds. por cantidad</span></div>
+    </div>`;
+  }).join('');
+  const recent = state.movements.slice(0, 6);
+  const recentRows = recent.length ? recent.map(m => `<tr>
+      <td>${formatDate(m.date)}</td>
+      <td><div class="cell-primary">${escapeHtml(m.tool_name)}</div><div class="cell-secondary">${escapeHtml(m.tool_code || (m.tracking_type === 'cantidad' ? 'Control por cantidad' : ''))}</div></td>
+      <td>${escapeHtml(movementLabel(m.movement_type))}</td>
+      <td><span class="muted">${escapeHtml(m.from_name || '—')} → ${escapeHtml(m.to_name || '—')}</span></td>
+      <td>${m.tracking_type === 'cantidad' ? `${formatNumber(m.quantity)} ${escapeHtml(m.unit)}` : '1 ud.'}</td>
+    </tr>`).join('') : `<tr><td colspan="5"><div class="empty-state"><strong>Aún no hay movimientos</strong><p>Al asignar una herramienta o registrar stock, aparecerá aquí su historial.</p></div></td></tr>`;
+  const unlocated = activeIndividuals.filter(t => !t.current_location_id).length;
+  return `${header(...PAGE_INFO.dashboard, `<button class="button button-secondary" data-action="create-location" type="button">＋ Nueva localización</button><button class="button button-primary" data-action="create-individual" type="button">＋ Nueva herramienta</button>`)}
+    ${renderImportNotes()}
+    <div class="stats-grid">
+      <div class="stat-card" style="--stat-color:#7fb5ec;--stat-wash:rgba(127,181,236,.11)"><div class="stat-top"><span>Máquinas identificadas</span><span class="stat-icon">${statIcon('tools')}</span></div><div class="stat-value">${activeIndividuals.length}</div><div class="stat-foot">Fichas con código individual</div></div>
+      <div class="stat-card" style="--stat-color:#c4b2f6;--stat-wash:rgba(181,155,238,.11)"><div class="stat-top"><span>Unidades por cantidad</span><span class="stat-icon">${statIcon('quantity')}</span></div><div class="stat-value">${formatNumber(qtyTotal)}</div><div class="stat-foot">En ${activeQty.length} tipos de material</div></div>
+      <div class="stat-card" style="--stat-color:#56d6bd;--stat-wash:rgba(86,214,189,.11)"><div class="stat-top"><span>En obras</span><span class="stat-icon">${statIcon('work')}</span></div><div class="stat-value">${formatNumber(stockTotalAtWork())}</div><div class="stat-foot">Máquinas y unidades por cantidad</div></div>
+      <div class="stat-card" style="--stat-color:#f1bd67;--stat-wash:rgba(241,189,103,.11)"><div class="stat-top"><span>Localizaciones activas</span><span class="stat-icon">${statIcon('locations')}</span></div><div class="stat-value">${currentLocations.length}</div><div class="stat-foot">${unlocated ? `${unlocated} máquinas sin ubicación asignada` : 'Almacenes, talleres y obras'}</div></div>
+    </div>
+    <div class="quick-actions">
+      <button class="quick-action" type="button" data-action="assign-tool"><span class="quick-action-icon"><svg viewBox="0 0 24 24"><path d="M4 7h13l-3-3M20 17H7l3 3"/><path d="M17 7a5 5 0 0 1 0 10M7 17A5 5 0 0 1 7 7"/></svg></span><span><strong>Asignar o trasladar</strong><small>Registrar un cambio de ubicación</small></span></button>
+      <button class="quick-action" type="button" data-action="create-quantity"><span class="quick-action-icon"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span><span><strong>Controlar por cantidades</strong><small>Ranas, consumibles y material suelto</small></span></button>
+      <button class="quick-action" type="button" data-action="query"><span class="quick-action-icon"><svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.5 4.5"/></svg></span><span><strong>Consultar inventario</strong><small>Buscar una máquina o una ubicación</small></span></button>
+    </div>
+    <div class="dashboard-grid">
+      <section class="panel">
+        <div class="panel-header"><div><h2>Stock por localización</h2><p>Máquinas identificadas y unidades agrupadas</p></div><button class="button-link" data-action="go-locations" type="button">Ver todas →</button></div>
+        <div class="panel-body"><div class="location-summary-grid">${locationCards || '<div class="empty-state"><strong>Aún no hay localizaciones</strong><p>Añade un almacén, taller u obra para empezar.</p></div>'}</div></div>
+      </section>
+      <section class="panel">
+        <div class="panel-header"><div><h2>Avisos</h2><p>Caducidades, devoluciones y stock bajo mínimo</p></div><span class="status-chip ${alerts.length ? 'warning' : 'active'}">${alerts.length} ${alerts.length === 1 ? 'aviso' : 'avisos'}</span></div>
+        <div class="panel-body"><div class="alert-list">${alerts.length ? alerts.join('') : '<div class="empty-alerts">Todo al día. Cuando configures mínimos o fechas de devolución, los avisos aparecerán aquí.</div>'}</div></div>
+      </section>
+    </div>
+    <section class="panel">
+      <div class="panel-header"><div><h2>Actividad reciente</h2><p>Últimas entradas, traslados y movimientos registrados</p></div><button class="button-link" data-action="go-movements" type="button">Ver historial →</button></div>
+      <div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Herramienta</th><th>Movimiento</th><th>Origen → destino</th><th>Cantidad</th></tr></thead><tbody>${recentRows}</tbody></table></div>
+    </section>`;
+}
+
+function renderInventory() {
+  const actions = `<button class="button button-quiet" data-action="export-csv" type="button"><svg viewBox="0 0 24 24"><path d="M12 3v11m0 0 4-4m-4 4-4-4"/><path d="M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>Exportar CSV</button>
+    <button class="button button-secondary" data-action="create-quantity" type="button">＋ Artículo por cantidad</button>
+    <button class="button button-primary" data-action="create-individual" type="button">＋ Nueva herramienta</button>`;
+  return `${header(...PAGE_INFO.inventory, actions)}${renderImportNotes()}
+    <section class="panel">
+      <div class="list-toolbar">
+        <div class="search-field"><svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.5 4.5"/></svg><input id="inventorySearch" type="search" value="${escapeHtml(inventoryFilters.query)}" placeholder="Buscar por nombre, código, marca o serie…" aria-label="Buscar inventario"></div>
+        <select id="inventoryLocation" class="filter-select" aria-label="Filtrar por localización"><option value="">Todas las localizaciones</option>${state.locations.map(loc => `<option value="${loc.id}" ${String(inventoryFilters.location)===String(loc.id)?'selected':''}>${escapeHtml(loc.name)}${loc.active?'':' · Inactiva'}</option>`).join('')}</select>
+        <select id="inventoryTracking" class="filter-select" aria-label="Filtrar por tipo"><option value="all" ${inventoryFilters.tracking==='all'?'selected':''}>Todos los controles</option><option value="individual" ${inventoryFilters.tracking==='individual'?'selected':''}>Individuales</option><option value="cantidad" ${inventoryFilters.tracking==='cantidad'?'selected':''}>Por cantidades</option></select>
+        <select id="inventoryStatus" class="filter-select" aria-label="Filtrar por estado"><option value="active" ${inventoryFilters.status==='active'?'selected':''}>Activos</option><option value="inactive" ${inventoryFilters.status==='inactive'?'selected':''}>Inactivos</option><option value="all" ${inventoryFilters.status==='all'?'selected':''}>Todos los estados</option></select>
+        <span id="inventoryCount" class="list-count"></span>
+      </div>
+      <div class="table-wrap"><table><thead><tr><th>Código / nombre</th><th>Tipo de control</th><th>Ubicación / existencias</th><th>Estado</th><th>Responsable / devolución</th><th>Acciones</th></tr></thead><tbody id="inventoryRows"></tbody></table></div>
+    </section>`;
+}
+function renderInventoryRows() {
+  const rows = $('#inventoryRows');
+  if (!rows) return;
+  const q = normalize(inventoryFilters.query);
+  const filtered = state.tools.filter(tool => {
+    const matchesText = !q || normalize([tool.code,tool.name,tool.category,tool.brand,tool.model,tool.serial].join(' ')).includes(q);
+    const matchesLocation = !inventoryFilters.location || (tool.tracking_type === 'individual'
+      ? String(tool.current_location_id || '') === String(inventoryFilters.location)
+      : Number((tool.stock_by_location || {})[String(inventoryFilters.location)] || 0) > 0);
+    const matchesTracking = inventoryFilters.tracking === 'all' || tool.tracking_type === inventoryFilters.tracking;
+    const matchesStatus = inventoryFilters.status === 'all' || (inventoryFilters.status === 'active' ? tool.active : !tool.active);
+    return matchesText && matchesLocation && matchesTracking && matchesStatus;
+  });
+  const count = $('#inventoryCount');
+  if (count) count.textContent = `${filtered.length} ${filtered.length === 1 ? 'registro' : 'registros'}`;
+  if (!filtered.length) {
+    rows.innerHTML = `<tr><td colspan="6"><div class="empty-state"><div class="empty-mark">⌕</div><strong>No hay resultados</strong><p>Prueba otra búsqueda o registra una herramienta nueva.</p></div></td></tr>`;
+    return;
+  }
+  rows.innerHTML = filtered.map(tool => {
+    const title = tool.tracking_type === 'individual'
+      ? `<div class="cell-primary">${escapeHtml(tool.name)}</div><div class="cell-secondary">${escapeHtml(toolSubtitle(tool))}</div>`
+      : `<div class="cell-primary">${escapeHtml(tool.name)}</div><div class="cell-secondary">${escapeHtml(tool.category || 'Stock por cantidad')}</div>`;
+    const code = tool.tracking_type === 'individual' ? `<div class="mono">${escapeHtml(tool.code || '—')}</div>` : `<div class="mono">Sin código individual</div>`;
+    let place = '';
+    if (tool.tracking_type === 'individual') {
+      place = locationChip(tool.current_location_name);
+    } else {
+      const distribution = Object.entries(tool.stock_by_location || {}).map(([id, amount]) => `${formatNumber(amount)} ${escapeHtml(tool.unit)} · ${escapeHtml(locationName(id))}`).join(' · ');
+      place = `<div class="cell-primary">${formatNumber(tool.total_stock)} ${escapeHtml(tool.unit)}</div><div class="cell-secondary">${distribution || 'Sin existencias registradas'}</div>`;
+    }
+    let status;
+    if (!tool.active) {
+      status = `<span class="status-chip inactive">Inactiva${tool.deactivated_at ? ` · ${formatDate(tool.deactivated_at)}` : ''}</span>`;
+    } else if (tool.tracking_type === 'individual' && tool.expiry_date && tool.expiry_date <= todayISO()) {
+      status = `<span class="status-chip warning">Caducada</span><div class="cell-secondary">${tool.expiry_ignored ? 'Aviso silenciado' : 'Aviso al iniciar'} · ${formatDate(tool.expiry_date)}</div>`;
+    } else if (tool.low_stock) {
+      status = `<span class="status-chip warning">Stock bajo</span>`;
+    } else {
+      status = `<span class="status-chip active">Activa</span>${tool.expiry_date ? `<div class="cell-secondary">Caduca: ${formatDate(tool.expiry_date)}</div>` : ''}`;
+    }
+    const responsible = tool.tracking_type === 'individual'
+      ? (tool.responsible || tool.due_date ? `<div class="cell-primary">${escapeHtml(tool.responsible || 'Sin responsable')}</div><div class="cell-secondary">${tool.due_date ? `Devolución: ${formatDate(tool.due_date)}` : ''}</div>` : `<span class="muted">—</span>`)
+      : `<span class="muted">—</span>`;
+    let actions = `<button class="row-link" data-action="show-tool" data-id="${tool.id}" type="button">Ficha</button>`;
+    if (tool.active) {
+      actions += `<button class="row-link" data-action="edit-tool" data-id="${tool.id}" type="button">Editar</button>`;
+      actions += tool.tracking_type === 'individual'
+        ? `<button class="row-link" data-action="assign-tool" data-id="${tool.id}" type="button">Trasladar</button>`
+        : `<button class="row-link" data-action="quantity-move" data-id="${tool.id}" type="button">Mover stock</button>`;
+    } else if (tool.tracking_type === 'individual') {
+      actions += `<button class="row-link" data-action="reactivate-tool" data-id="${tool.id}" type="button">Reactivar</button>`;
+    }
+    return `<tr>
+      <td><div class="cell-primary">${code}</div>${title}</td>
+      <td>${typeBadge(tool)}<div class="cell-secondary">${escapeHtml(tool.category || '')}</div></td>
+      <td>${place}</td><td>${status}</td><td>${responsible}</td><td><div class="table-actions">${actions}</div></td>
+    </tr>`;
+  }).join('');
+}
+
+function renderLocations() {
+  const actions = `<button class="button button-primary" data-action="create-location" type="button">＋ Nueva localización</button>`;
+  const cards = state.locations.map(loc => {
+    const counts = locationCounts(loc.id);
+    const badge = loc.active ? `<span class="status-chip active">Activa</span>` : `<span class="status-chip inactive">Inactiva</span>`;
+    return `<article class="location-card ${loc.active ? '' : 'inactive'}">
+      <div class="location-card-top"><span class="location-icon"><svg viewBox="0 0 24 24"><path d="M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg></span>${badge}</div>
+      <h2 class="location-name">${escapeHtml(loc.name)}</h2><div class="location-type">${escapeHtml(kindLabel(loc.kind))}</div>
+      ${loc.notes ? `<div class="cell-secondary" style="white-space:normal;margin-top:7px">${escapeHtml(loc.notes)}</div>` : ''}
+      <div class="location-metrics"><div><strong>${counts.individual}</strong><span>Máquinas</span></div><div><strong>${formatNumber(counts.quantity)}</strong><span>Unidades agrupadas</span></div></div>
+      <div class="location-card-actions"><button class="button button-quiet button-small" data-action="edit-location" data-id="${loc.id}" type="button">Editar</button>
+        ${loc.active ? `<button class="button button-quiet button-small" data-action="deactivate-location" data-id="${loc.id}" type="button">Desactivar</button>` : `<button class="button button-secondary button-small" data-action="reactivate-location" data-id="${loc.id}" type="button">Reactivar</button>`}
+      </div>
+    </article>`;
+  }).join('');
+  return `${header(...PAGE_INFO.locations, actions)}
+    <div class="callout"><strong>Una sola lista para todos los lugares.</strong> Las obras y el taller se archivan al desactivarlos, pero su historial se conserva. Para desactivar un lugar primero hay que trasladar las máquinas y el stock que aún tenga.</div>
+    <div class="location-grid">${cards || '<div class="panel empty-state"><strong>Aún no hay localizaciones</strong><p>Añade un almacén, taller u obra para empezar.</p></div>'}</div>`;
+}
+
+function renderMovements() {
+  const actions = `<button class="button button-quiet" data-action="export-movements" type="button"><svg viewBox="0 0 24 24"><path d="M12 3v11m0 0 4-4m-4 4-4-4"/><path d="M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>Exportar historial</button><button class="button button-primary" data-action="assign-tool" type="button">＋ Registrar traslado</button>`;
+  return `${header(...PAGE_INFO.movements, actions)}
+    <section class="panel">
+      <div class="list-toolbar"><div class="search-field"><svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.5 4.5"/></svg><input id="movementSearch" type="search" value="${escapeHtml(movementQuery)}" placeholder="Buscar por código, herramienta, lugar o nota…" aria-label="Buscar movimientos"></div><span id="movementCount" class="list-count"></span></div>
+      <div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Herramienta / material</th><th>Movimiento</th><th>Origen</th><th>Destino</th><th>Cantidad</th><th>Responsable / nota</th></tr></thead><tbody id="movementRows"></tbody></table></div>
+    </section><p class="muted" style="margin:10px 3px 0">El historial se conserva para poder reconstruir la ubicación en fechas pasadas.</p>`;
+}
+function renderMovementRows() {
+  const tbody = $('#movementRows');
+  if (!tbody) return;
+  const q = normalize(movementQuery);
+  const filtered = state.movements.filter(m => normalize([m.tool_code,m.tool_name,m.from_name,m.to_name,m.notes,m.responsible,movementLabel(m.movement_type)].join(' ')).includes(q));
+  const count = $('#movementCount');
+  if (count) count.textContent = `${filtered.length} movimientos`;
+  if (!filtered.length) {
+    tbody.innerHTML = `<tr><td colspan="7"><div class="empty-state"><div class="empty-mark">↔</div><strong>No hay movimientos</strong><p>Los traslados y las entradas o salidas de stock aparecerán aquí.</p></div></td></tr>`;
+    return;
+  }
+  tbody.innerHTML = filtered.map(m => `<tr>
+    <td>${formatDate(m.date)}</td><td><div class="cell-primary">${escapeHtml(m.tool_name)}</div><div class="cell-secondary">${escapeHtml(m.tool_code || 'Por cantidad')}</div></td>
+    <td><span class="status-chip ${m.movement_type==='baja'?'inactive':''}">${escapeHtml(movementLabel(m.movement_type))}</span></td>
+    <td>${escapeHtml(m.from_name || '—')}</td><td>${escapeHtml(m.to_name || (m.movement_type==='baja' ? 'Baja' : '—'))}</td>
+    <td>${m.tracking_type === 'cantidad' ? `${formatNumber(m.quantity)} ${escapeHtml(m.unit)}` : '1 ud.'}</td>
+    <td>${m.responsible ? `<div class="cell-primary">${escapeHtml(m.responsible)}</div>` : ''}<div class="cell-secondary" style="max-width:250px;white-space:normal">${m.due_date ? `Devolución: ${formatDate(m.due_date)} · ` : ''}${escapeHtml(m.notes || '—')}</div></td>
+  </tr>`).join('');
+}
+
+function renderQueries() {
+  const allLocationOptions = locationOptions('', true, 'Selecciona una localización');
+  return `${header(...PAGE_INFO.queries)}
+    <div class="query-grid">
+      <section class="panel query-panel">
+        <h2>Buscar una herramienta</h2><p>Busca por código interno, nombre, marca o número de serie. La ficha muestra su ubicación actual y el historial.</p>
+        <form id="toolQueryForm" class="query-form">
+          <div class="search-field"><svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.5 4.5"/></svg><input id="toolQueryText" name="q" type="search" placeholder="Ejemplo: TR-09 o Taladro" required></div>
+          <button class="button button-primary" type="submit">Buscar</button>
+        </form>
+        <div id="toolQueryResult" class="query-result"></div>
+      </section>
+      <section class="panel query-panel">
+        <h2>¿Qué había en un lugar?</h2><p>Consulta las máquinas y cantidades que constaban en un almacén, taller u obra en una fecha concreta.</p>
+        <form id="locationQueryForm" class="query-form">
+          <div class="query-form-row two"><div class="form-field"><label for="queryLocation">Localización</label><select id="queryLocation" name="location_id" required>${allLocationOptions}</select></div><div class="form-field"><label for="queryDate">Fecha de consulta</label><input id="queryDate" name="date" type="date" value="${todayISO()}" required></div></div>
+          <button class="button button-primary" type="submit">Consultar ubicación</button>
+        </form>
+        <div id="locationQueryResult" class="query-result"></div>
+      </section>
+    </div>
+    <div class="callout" style="margin-top:15px"><strong>Cómo se calcula:</strong> para una fecha pasada se toma el último movimiento registrado hasta ese día. En el stock por cantidad se suman las entradas y se restan las salidas de cada localización.</div>`;
+}
+
+function openModal({ title, description = '', body = '', submitText = 'Guardar', cancelText = 'Cancelar', onSubmit = null, wide = false, kicker = 'GESTIÓN', closeable = true }) {
+  const root = $('#modalRoot');
+  modalCanClose = closeable;
+  const formStart = onSubmit ? '<form id="modalForm" novalidate>' : '';
+  const cancelButton = closeable ? `<button class="button button-quiet" type="button" data-modal-close>${escapeHtml(cancelText)}</button>` : '';
+  const formEnd = onSubmit ? `<div class="modal-footer">${cancelButton}<button class="button button-primary" id="modalSubmit" type="submit">${escapeHtml(submitText)}</button></div></form>` : (closeable ? `<div class="modal-footer"><button class="button button-secondary" type="button" data-modal-close>Cerrar</button></div>` : '');
+  const closeButton = closeable ? `<button type="button" class="modal-close" data-modal-close aria-label="Cerrar">×</button>` : '';
+  root.innerHTML = `<div class="modal-backdrop"><section class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <header class="modal-header"><div><div class="modal-kicker">${escapeHtml(kicker)}</div><h2 id="modalTitle">${escapeHtml(title)}</h2>${description ? `<p>${escapeHtml(description)}</p>` : ''}</div>${closeButton}</header>
+    ${formStart}<div class="modal-body"><div id="modalError" class="modal-error hidden"></div>${body}</div>${formEnd}
+  </section></div>`;
+  document.body.classList.add('modal-root-open');
+  const close = root.querySelector('[data-modal-close]');
+  const initialFocus = close || root.querySelector('#modalForm input:not([type="hidden"])');
+  if (initialFocus) setTimeout(() => initialFocus.focus(), 0);
+  hydrateDropboxLinks(root);
+  if (onSubmit) {
+    $('#modalForm', root).addEventListener('submit', async event => {
+      event.preventDefault();
+      const button = $('#modalSubmit', root);
+      button.disabled = true;
+      button.textContent = 'Guardando…';
+      $('#modalError', root).classList.add('hidden');
+      try {
+        const result = await onSubmit(new FormData(event.currentTarget), event.currentTarget);
+        if (result === false) { button.disabled = false; button.textContent = submitText; return; }
+        closeModal();
+        await loadState();
+        const message = result && typeof result === 'object' && result.message ? result.message : (typeof result === 'string' ? result : 'Cambios guardados.');
+        const toastType = result && typeof result === 'object' && result.type ? result.type : 'success';
+        toast(message, toastType);
+      } catch (error) {
+        const errorBox = $('#modalError', root);
+        if (errorBox) { errorBox.textContent = error.message || 'No se pudo guardar.'; errorBox.classList.remove('hidden'); }
+        button.disabled = false;
+        button.textContent = submitText;
+      }
+    });
+  }
+}
+function closeModal() {
+  $('#modalRoot').innerHTML = '';
+  document.body.classList.remove('modal-root-open');
+  modalCanClose = true;
+  accessGateOpen = false;
+}
+function field(label, name, value = '', options = {}) {
+  const { type = 'text', required = false, placeholder = '', help = '', full = false, min = '', step = '', list = '' } = options;
+  const requiredAttr = required ? 'required' : '';
+  const valueAttr = type === 'password' ? '' : `value="${escapeHtml(value)}"`;
+  const extra = `${min !== '' ? `min="${escapeHtml(min)}"` : ''} ${step !== '' ? `step="${escapeHtml(step)}"` : ''} ${list ? `list="${escapeHtml(list)}"` : ''}`;
+  return `<div class="form-field ${full ? 'full' : ''}"><label for="field-${escapeHtml(name)}">${escapeHtml(label)}${required ? ' *' : ''}</label><input id="field-${escapeHtml(name)}" name="${escapeHtml(name)}" type="${escapeHtml(type)}" ${valueAttr} ${requiredAttr} ${placeholder ? `placeholder="${escapeHtml(placeholder)}"` : ''} ${extra}>${help ? `<small>${escapeHtml(help)}</small>` : ''}</div>`;
+}
+function textareaField(label, name, value = '', options = {}) {
+  const { placeholder = '', help = '', full = false, rows = 3 } = options;
+  return `<div class="form-field ${full ? 'full' : ''}"><label for="field-${escapeHtml(name)}">${escapeHtml(label)}</label><textarea id="field-${escapeHtml(name)}" name="${escapeHtml(name)}" rows="${rows}" ${placeholder ? `placeholder="${escapeHtml(placeholder)}"` : ''}>${escapeHtml(value)}</textarea>${help ? `<small>${escapeHtml(help)}</small>` : ''}</div>`;
+}
+function selectField(label, name, optionsHtml, options = {}) {
+  const { required = false, full = false, help = '', id = `field-${name}` } = options;
+  return `<div class="form-field ${full ? 'full' : ''}"><label for="${escapeHtml(id)}">${escapeHtml(label)}${required ? ' *' : ''}</label><select id="${escapeHtml(id)}" name="${escapeHtml(name)}" ${required ? 'required' : ''}>${optionsHtml}</select>${help ? `<small>${escapeHtml(help)}</small>` : ''}</div>`;
+}
+function attributesToText(attributes) {
+  if (!attributes || typeof attributes !== 'object') return '';
+  return Object.entries(attributes).map(([key, value]) => `${key}: ${value}`).join('\n');
+}
+function parseAttributesText(text) {
+  const out = {};
+  String(text || '').split('\n').forEach(line => {
+    const index = line.indexOf(':');
+    if (index > 0) {
+      const key = line.slice(0, index).trim();
+      const value = line.slice(index + 1).trim();
+      if (key) out[key] = value;
+    }
+  });
+  return out;
+}
+function formObject(formData) {
+  const data = {};
+  for (const [key, value] of formData.entries()) {
+    if (value instanceof File) continue;
+    data[key] = value;
+  }
+  if (Object.prototype.hasOwnProperty.call(data, 'attributes')) data.attributes = parseAttributesText(data.attributes);
+  return data;
+}
+function fileUrl(relativePath) { return '#'; }
+async function uploadAttachment(toolId, kind, file) {
+  return window.ObraStore.uploadAttachment(toolId, kind, file);
+}
+async function saveFormAttachments(toolId, form) {
+  const errors = [];
+  for (const kind of ['manual','image1','image2','image3']) {
+    const file = form.querySelector(`[name="${kind}_file"]`)?.files?.[0];
+    const remove = form.querySelector(`[name="remove_${kind}"]`)?.checked;
+    const label = kind === 'manual' ? 'Manual PDF' : `Imagen ${kind.slice(-1)}`;
+    if (file) {
+      try { await uploadAttachment(toolId, kind, file); }
+      catch (error) { errors.push(`${label}: ${error.message}`); }
+    } else if (remove) {
+      try { await postAction('remove_attachment', { tool_id:toolId, kind }); }
+      catch (error) { errors.push(`${label}: ${error.message}`); }
+    }
+  }
+  return errors;
+}
+function attachmentEditor(tool, kind) {
+  const isManual = kind === 'manual';
+  const slot = isManual ? 0 : Number(kind.slice(-1));
+  const image = !isManual ? (tool?.images || []).find(item => Number(item.slot) === slot) : null;
+  const path = isManual ? tool?.manual_path : (image?.path || (slot===1 ? tool?.image_path : ''));
+  const name = isManual ? tool?.manual_name : (image?.name || (slot===1 ? tool?.image_name : ''));
+  const label = isManual ? 'Manual de uso en PDF' : `Imagen ${slot} de la máquina`;
+  const fieldName = `${kind}_file`;
+  const removeName = `remove_${kind}`;
+  const accept = isManual ? '.pdf,application/pdf' : 'image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp';
+  const help = isManual ? 'PDF de hasta 30 MB. Se guarda en Dropbox.' : 'JPG, PNG o WEBP de hasta 12 MB. Se guarda en Dropbox.';
+  const existing = path ? `<div class="attachment-current">${isManual ? `<span class="attachment-file-icon">PDF</span>` : `<img class="attachment-thumb" data-dropbox-image="${escapeHtml(path)}" alt="${escapeHtml(label)} de ${escapeHtml(tool?.name || 'la herramienta')}">`}<div class="attachment-current-info"><a data-dropbox-link="${escapeHtml(path)}" href="#" target="_blank" rel="noopener">${escapeHtml(name || (isManual ? 'Abrir manual PDF' : `Abrir imagen ${slot}`))}</a><small>Archivo guardado en Dropbox</small></div><label class="attachment-remove"><input type="checkbox" name="${removeName}" value="1"> Quitar</label></div>` : '';
+  return `<div class="form-field full"><label for="${fieldName}">${label}</label><input id="${fieldName}" name="${fieldName}" type="file" accept="${accept}"><small>${help}</small>${existing}</div>`;
+}
+
+function openAddIndividual() {
+  if (!activeLocations().length) { toast('Añade primero una localización activa.', 'error'); showPage('locations'); return; }
+  const locOptions = locationOptions('', false, 'Sin ubicación por ahora');
+  const body = `<div class="form-grid">
+    <div class="form-section-title">Datos principales</div>
+    ${field('Código interno', 'code', '', { required:true, placeholder:'Ejemplo: TR-01', help:'Debe ser único para cada máquina o herramienta.' })}
+    ${field('Nombre / tipo', 'name', '', { required:true, placeholder:'Ejemplo: Tronzadora' })}
+    ${field('Categoría', 'category', '', { placeholder:'Ejemplo: Corte (opcional)' })}
+    ${field('Marca', 'brand', '', { placeholder:'Marca' })}
+    ${field('Modelo', 'model', '', { placeholder:'Modelo' })}
+    ${field('Número de serie', 'serial', '', { placeholder:'Si tiene' })}
+    ${field('Fecha de fabricación', 'manufacture_date', '', { placeholder:'AAAA-MM o AAAA-MM-DD' })}
+    ${field('Fecha de compra', 'purchase_date', '', { placeholder:'AAAA-MM-DD' })}
+    ${field('Fecha de caducidad', 'expiry_date', '', { type:'date', help:'Opcional; si vence, aparecerá un aviso al abrir la aplicación.' })}
+    <div class="form-section-title">Ubicación inicial (opcional)</div>
+    ${selectField('Localización', 'initial_location_id', locOptions, { help:'Si no la conoces ahora, podrás asignarla después.' })}
+    ${field('Fecha de alta / ubicación', 'initial_date', todayISO(), { type:'date' })}
+    ${field('Responsable', 'responsible', '', { placeholder:'Opcional' })}
+    ${field('Devolución prevista', 'due_date', '', { type:'date' })}
+    <div class="form-section-title">Características y notas</div>
+    ${textareaField('Características específicas', 'attributes', '', { full:true, rows:3, placeholder:'Una por línea, por ejemplo:\nPicador: Sí\nHomologado para uso horizontal: Sí', help:'Añade aquí atributos que varían según el tipo de herramienta.' })}
+    ${textareaField('Observaciones', 'notes', '', { full:true, rows:2, placeholder:'Detalles adicionales, estado u otra información…' })}
+    <div class="form-section-title">Manual e imágenes · PDF y hasta 3</div>
+    ${attachmentEditor(null, 'manual')}
+    ${attachmentEditor(null, 'image1')}
+    ${attachmentEditor(null, 'image2')}
+    ${attachmentEditor(null, 'image3')}
+  </div>`;
+  openModal({ title:'Nueva máquina o herramienta', description:'Crea una ficha individual. La ubicación inicial es opcional: también puedes registrarla después con un traslado.', body, submitText:'Crear ficha', onSubmit:async (fd, form) => {
+    const created = await postAction('add_tool', { ...formObject(fd), tracking_type:'individual', initial_notes:'' });
+    const errors = await saveFormAttachments(created.id, form);
+    return errors.length ? { message:`La ficha se creó, pero no se pudieron guardar todos los adjuntos: ${errors.join(' · ')}`, type:'error' } : 'Herramienta añadida.';
+  }});
+}
+function openAddQuantity() {
+  if (!activeLocations().length) { toast('Añade primero una localización activa.', 'error'); showPage('locations'); return; }
+  const locOptions = locationOptions('', false, 'Selecciona dónde está');
+  const body = `<div class="inline-info" style="margin-bottom:13px"><span class="info-badge">i</span><span>Usa este formulario para material que no necesita un código por unidad, como las ranas. Las entradas, devoluciones y traslados se registran como cantidades.</span></div>
+    <div class="form-grid">
+      ${field('Nombre del material', 'name', '', { required:true, placeholder:'Ejemplo: Ranas' })}
+      ${field('Tipo / categoría', 'category', '', { placeholder:'Ejemplo: Tensores' })}
+      ${field('Unidad', 'unit', 'unidades', { required:true, placeholder:'unidades, cajas, metros…' })}
+      ${field('Avisar si el total llega a', 'minimum_stock', '0', { type:'number', min:'0', step:'any', help:'0 desactiva el aviso de stock bajo.' })}
+      <div class="form-section-title">Existencias iniciales (opcional)</div>
+      ${field('Cantidad inicial', 'initial_quantity', '0', { type:'number', min:'0', step:'any' })}
+      ${selectField('Localización inicial', 'initial_location_id', locOptions, { help:'Obligatoria si registras una cantidad mayor que cero.' })}
+      ${field('Fecha de entrada', 'initial_date', todayISO(), { type:'date' })}
+      ${textareaField('Observaciones', 'notes', '', { full:true, rows:2, placeholder:'Detalles del material' })}
+      <div class="form-section-title">Manual e imágenes · PDF y hasta 3</div>
+      ${attachmentEditor(null, 'manual')}
+      ${attachmentEditor(null, 'image1')}
+    ${attachmentEditor(null, 'image2')}
+    ${attachmentEditor(null, 'image3')}
+    </div>`;
+  openModal({ title:'Nuevo artículo por cantidad', description:'Una sola ficha por tipo de material; el stock se calcula con sus movimientos.', body, submitText:'Crear artículo', onSubmit:async (fd, form) => {
+    const created = await postAction('add_tool', { ...formObject(fd), tracking_type:'cantidad' });
+    const errors = await saveFormAttachments(created.id, form);
+    return errors.length ? { message:`El artículo se creó, pero no se pudieron guardar todos los adjuntos: ${errors.join(' · ')}`, type:'error' } : 'Artículo de stock añadido.';
+  }});
+}
+function openEditTool(id) {
+  const tool = getTool(id);
+  if (!tool) return;
+  let body;
+  if (tool.tracking_type === 'individual') {
+    body = `<div class="form-grid">
+      ${field('Código interno', 'code', tool.code, { required:true })}
+      ${field('Nombre / tipo', 'name', tool.name, { required:true })}
+      ${field('Categoría', 'category', tool.category)}
+      ${field('Marca', 'brand', tool.brand)}
+      ${field('Modelo', 'model', tool.model)}
+      ${field('Número de serie', 'serial', tool.serial)}
+      ${field('Fecha de fabricación', 'manufacture_date', tool.manufacture_date, { placeholder:'AAAA-MM o AAAA-MM-DD' })}
+      ${field('Fecha de compra', 'purchase_date', tool.purchase_date, { placeholder:'AAAA-MM-DD' })}
+      ${field('Fecha de caducidad', 'expiry_date', tool.expiry_date, { type:'date', help:'Opcional; si vence, aparecerá un aviso al abrir la aplicación.' })}
+      <div class="form-field full"><input type="hidden" name="expiry_ignored" value="0"><label class="check-line"><input type="checkbox" name="expiry_ignored" value="1" ${tool.expiry_ignored ? 'checked' : ''}> No volver a avisar de la caducidad de este artículo</label><small>La ficha seguirá activa; solo se silencia el aviso.</small></div>
+      ${textareaField('Características específicas', 'attributes', attributesToText(tool.attributes), { full:true, rows:3, placeholder:'Picador: Sí' })}
+      ${textareaField('Observaciones', 'notes', tool.notes, { full:true, rows:2 })}
+      <div class="form-section-title">Manual e imágenes · PDF y hasta 3</div>
+      ${attachmentEditor(tool, 'manual')}
+      ${attachmentEditor(tool, 'image1')}
+      ${attachmentEditor(tool, 'image2')}
+      ${attachmentEditor(tool, 'image3')}
+    </div>`;
+  } else {
+    body = `<div class="form-grid">
+      ${field('Nombre del material', 'name', tool.name, { required:true })}
+      ${field('Tipo / categoría', 'category', tool.category)}
+      ${field('Unidad', 'unit', tool.unit, { required:true })}
+      ${field('Avisar si el total llega a', 'minimum_stock', String(tool.minimum_stock || 0), { type:'number', min:'0', step:'any', help:'0 desactiva el aviso.' })}
+      ${textareaField('Observaciones', 'notes', tool.notes, { full:true, rows:3 })}
+      <div class="form-field full"><div class="inline-info"><span class="info-badge">i</span><span>El stock no se corrige aquí: registra una entrada, salida o traslado para conservar el historial.</span></div></div>
+      <div class="form-section-title">Manual e imágenes · PDF y hasta 3</div>
+      ${attachmentEditor(tool, 'manual')}
+      ${attachmentEditor(tool, 'image1')}
+      ${attachmentEditor(tool, 'image2')}
+      ${attachmentEditor(tool, 'image3')}
+    </div>`;
+  }
+  openModal({ title:'Editar ficha', description:tool.code ? `${tool.code} · ${tool.name}` : `${tool.name} · control por cantidades`, body, submitText:'Guardar cambios', onSubmit:async (fd, form) => {
+    await postAction('update_tool', { ...formObject(fd), id:tool.id });
+    const errors = await saveFormAttachments(tool.id, form);
+    return errors.length ? { message:`La ficha se guardó, pero no se pudieron guardar todos los adjuntos: ${errors.join(' · ')}`, type:'error' } : 'Ficha actualizada.';
+  }});
+}
+function openLocationModal(id = null) {
+  const loc = id ? getLocation(id) : null;
+  const kindOptions = ['almacen','taller','obra','otro'].map(kind => `<option value="${kind}" ${loc?.kind===kind?'selected':''}>${kindLabel(kind)}</option>`).join('');
+  const body = `<div class="form-grid">
+    ${field('Nombre', 'name', loc?.name || '', { required:true, placeholder:'Ejemplo: Obra Calle Mayor' })}
+    ${selectField('Tipo', 'kind', kindOptions, { required:true })}
+    ${textareaField('Observaciones', 'notes', loc?.notes || '', { full:true, rows:2, placeholder:'Opcional' })}
+  </div>`;
+  openModal({ title:loc ? 'Editar localización' : 'Nueva localización', description:'Almacenes, talleres y obras se guardan en una lista común.', body, submitText:loc ? 'Guardar cambios' : 'Crear localización', onSubmit:async fd => {
+    const data = { ...formObject(fd), id:loc?.id };
+    await postAction(loc ? 'update_location' : 'add_location', data);
+    return loc ? 'Localización actualizada.' : 'Localización añadida.';
+  }});
+}
+function openAssignmentModal(selectedId = '') {
+  const choices = state.tools.filter(t => t.active && t.tracking_type === 'individual');
+  const locs = activeLocations();
+  if (!choices.length) { toast('No hay herramientas individuales activas para trasladar.', 'error'); return; }
+  if (!locs.length) { toast('Añade primero una localización activa.', 'error'); showPage('locations'); return; }
+  const toolOptions = `<option value="">Selecciona una herramienta</option>` + choices.map(tool => `<option value="${tool.id}" ${String(tool.id)===String(selectedId)?'selected':''}>${escapeHtml(tool.code)} · ${escapeHtml(tool.name)}${tool.current_location_name ? ` — ${escapeHtml(tool.current_location_name)}` : ''}</option>`).join('');
+  const destOptions = `<option value="">Selecciona el destino</option>` + locs.map(loc => `<option value="${loc.id}">${escapeHtml(loc.name)} · ${escapeHtml(kindLabel(loc.kind))}</option>`).join('');
+  const body = `<div class="form-grid">
+      ${selectField('Herramienta / código interno', 'tool_id', toolOptions, { required:true, full:true, id:'assignmentTool' })}
+      <div class="form-field full"><div class="inline-info" id="assignmentContext"><span class="info-badge">i</span><span>Elige una herramienta para ver su ubicación actual.</span></div></div>
+      ${selectField('Nueva localización', 'to_location_id', destOptions, { required:true, full:true, id:'assignmentDestination' })}
+      ${field('Fecha del movimiento', 'date', todayISO(), { type:'date', required:true })}
+      ${field('Responsable', 'responsible', '', { placeholder:'Opcional' })}
+      ${field('Devolución prevista', 'due_date', '', { type:'date', help:'Opcional; genera un aviso si vence.' })}
+      ${textareaField('Observaciones', 'notes', '', { full:true, rows:2, placeholder:'Motivo, estado, incidencia…' })}
+    </div>`;
+  openModal({ title:'Asignar o trasladar herramienta', description:'La aplicación conserva la localización anterior y registra el nuevo destino con la fecha elegida.', body, submitText:'Registrar movimiento', wide:true, onSubmit:async fd => {
+    const data = Object.fromEntries(fd.entries());
+    const tool = getTool(data.tool_id);
+    if (!tool) throw new Error('Selecciona una herramienta.');
+    const target = getLocation(data.to_location_id);
+    if (!target || !target.active) throw new Error('Selecciona una localización activa.');
+    if (tool.current_location_id && String(tool.current_location_id) === String(target.id)) throw new Error('La herramienta ya consta en esa localización.');
+    if (tool.current_location_id && !window.confirm(`La herramienta ${tool.code} figura actualmente en “${tool.current_location_name}”. ¿Confirmas que la trasladas a “${target.name}”?`)) return false;
+    if (tool.latest_movement_date && data.date < tool.latest_movement_date && !window.confirm(`La fecha elegida (${formatDate(data.date)}) es anterior al último movimiento (${formatDate(tool.latest_movement_date)}). ¿Quieres registrar el movimiento con esa fecha?`)) return false;
+    await postAction('move_tool', data);
+    return 'Movimiento registrado y añadido al historial.';
+  }});
+  const toolSelect = $('#assignmentTool');
+  const refreshContext = () => {
+    const selected = getTool(toolSelect.value);
+    const context = $('#assignmentContext');
+    if (!context) return;
+    if (!selected) {
+      context.innerHTML = '<span class="info-badge">i</span><span>Elige una herramienta para ver su ubicación actual.</span>';
+      return;
+    }
+    const place = selected.current_location_name || 'Sin ubicación asignada';
+    const detail = selected.current_location_name ? `Actualmente figura en <strong>${escapeHtml(place)}</strong>.` : 'No tiene una localización actual registrada.';
+    const className = selected.current_location_name ? 'inline-info warn' : 'inline-info';
+    context.className = className;
+    context.innerHTML = `<span class="info-badge">!</span><span>${detail} Al confirmar un destino distinto, se guardará el cambio en su historial.${selected.latest_movement_date ? ` Último movimiento: ${formatDate(selected.latest_movement_date)}.` : ''}</span>`;
+  };
+  toolSelect?.addEventListener('change', refreshContext);
+  refreshContext();
+}
+function openQuantityMoveModal(selectedId = '') {
+  const choices = state.tools.filter(t => t.active && t.tracking_type === 'cantidad');
+  const locs = activeLocations();
+  if (!choices.length) { toast('No hay artículos activos controlados por cantidades.', 'error'); return; }
+  if (!locs.length) { toast('Añade primero una localización activa.', 'error'); showPage('locations'); return; }
+  const itemOptions = choices.map(tool => `<option value="${tool.id}" ${String(tool.id)===String(selectedId)?'selected':''}>${escapeHtml(tool.name)} · ${formatNumber(tool.total_stock)} ${escapeHtml(tool.unit)}</option>`).join('');
+  const locOpts = `<option value="">Selecciona localización</option>` + locs.map(loc => `<option value="${loc.id}">${escapeHtml(loc.name)}</option>`).join('');
+  const modeOpts = `<option value="transfer">Traslado entre localizaciones</option><option value="entry">Entrada de stock</option><option value="out">Salida / consumo o pérdida</option>`;
+  const body = `<div class="form-grid">
+      ${selectField('Artículo', 'tool_id', itemOptions, { required:true, full:true, id:'quantityTool' })}
+      <div class="form-field full"><div class="inline-info" id="quantityContext"><span class="info-badge">i</span><span></span></div></div>
+      ${selectField('Tipo de movimiento', 'mode', modeOpts, { required:true, full:true, id:'quantityMode' })}
+      <div class="form-field" id="quantityFromWrap"><label for="quantityFrom">Origen *</label><select id="quantityFrom" name="from_location_id">${locOpts}</select><small id="quantityAvailable" class="field-help"></small></div>
+      <div class="form-field" id="quantityToWrap"><label for="quantityTo">Destino *</label><select id="quantityTo" name="to_location_id">${locOpts}</select></div>
+      ${field('Cantidad', 'quantity', '1', { type:'number', min:'0.01', step:'any', required:true })}
+      ${field('Fecha del movimiento', 'date', todayISO(), { type:'date', required:true })}
+      ${textareaField('Observaciones', 'notes', '', { full:true, rows:2, placeholder:'Ejemplo: se devuelven 8 ranas; faltan 4' })}
+    </div>`;
+  openModal({ title:'Registrar movimiento de stock', description:'El stock se calcula por localización. No se asigna un código a cada unidad.', body, submitText:'Guardar movimiento', onSubmit:async fd => {
+    const data = Object.fromEntries(fd.entries());
+    const item = getTool(data.tool_id);
+    if (!item) throw new Error('Selecciona un artículo.');
+    if (data.mode !== 'entry' && !data.from_location_id) throw new Error('Selecciona el origen.');
+    if (data.mode !== 'out' && !data.to_location_id) throw new Error('Selecciona el destino.');
+    if (data.mode === 'transfer' && String(data.from_location_id) === String(data.to_location_id)) throw new Error('El origen y el destino deben ser distintos.');
+    await postAction('move_quantity', data);
+    return 'Movimiento de stock registrado.';
+  }});
+  const modeEl = $('#quantityMode');
+  const toolEl = $('#quantityTool');
+  const fromEl = $('#quantityFrom');
+  const updateContext = () => {
+    const item = getTool(toolEl.value);
+    const mode = modeEl.value;
+    $('#quantityFromWrap').classList.toggle('hidden', mode === 'entry');
+    $('#quantityToWrap').classList.toggle('hidden', mode === 'out');
+    const context = $('#quantityContext');
+    const available = $('#quantityAvailable');
+    if (!item) {
+      context.innerHTML = '<span class="info-badge">i</span><span>Elige un artículo para ver las existencias.</span>';
+      if (available) available.textContent = '';
+      return;
+    }
+    const distribution = Object.entries(item.stock_by_location || {}).map(([id, qty]) => `${formatNumber(qty)} ${item.unit} en ${locationName(id)}`).join(' · ') || 'No hay existencias registradas.';
+    context.innerHTML = `<span class="info-badge">i</span><span>Stock total: <strong>${formatNumber(item.total_stock)} ${escapeHtml(item.unit)}</strong>. ${escapeHtml(distribution)}</span>`;
+    const balance = Number((item.stock_by_location || {})[String(fromEl.value)] || 0);
+    if (available) available.textContent = mode === 'entry' ? '' : `Disponibles en este origen: ${formatNumber(balance)} ${item.unit}`;
+  };
+  modeEl?.addEventListener('change', updateContext);
+  toolEl?.addEventListener('change', updateContext);
+  fromEl?.addEventListener('change', updateContext);
+  updateContext();
+}
+function openDeactivateTool(id) {
+  const tool = getTool(id);
+  if (!tool) return;
+  const body = `<div class="inline-info warn" style="margin-bottom:13px"><span class="info-badge">!</span><span>La ficha y su historial se conservarán. Dejará de aparecer en las listas de herramientas activas y no se podrá asignar a una obra.</span></div>
+    <div class="form-grid">${field('Fecha de baja', 'date', todayISO(), { type:'date', required:true })}${field('Motivo', 'reason', '', { required:true, placeholder:'Robo, irreparable, retirada…' })}</div>`;
+  openModal({ title:`Dar de baja ${tool.code}`, description:tool.name, body, submitText:'Confirmar baja', onSubmit:async fd => {
+    const data = Object.fromEntries(fd.entries()); data.tool_id = tool.id;
+    await postAction('deactivate_tool', data);
+    return `La herramienta ${tool.code} se ha dado de baja.`;
+  }});
+}
+function openReactivateTool(id) {
+  const tool = getTool(id);
+  if (!tool) return;
+  const body = `<div class="form-grid">
+    ${field('Fecha de reactivación', 'date', todayISO(), { type:'date', required:true })}
+    ${selectField('Localización actual (opcional)', 'to_location_id', locationOptions('', false, 'Dejar sin ubicación'), { help:'Puedes asignarla ahora o hacerlo más tarde.' })}
+    ${textareaField('Observaciones', 'notes', '', { full:true, rows:2 })}
+  </div>`;
+  openModal({ title:`Reactivar ${tool.code}`, description:tool.name, body, submitText:'Reactivar ficha', onSubmit:async fd => {
+    const data = Object.fromEntries(fd.entries()); data.tool_id = tool.id;
+    await postAction('reactivate_tool', data);
+    return `La herramienta ${tool.code} vuelve a estar activa.`;
+  }});
+}
+function openDetail(id) {
+  const tool = getTool(id);
+  if (!tool) return;
+  const history = state.movements.filter(m => String(m.tool_id) === String(tool.id)).sort((a,b) => b.date.localeCompare(a.date) || b.id-a.id);
+  const currentText = tool.tracking_type === 'individual' ? (tool.current_location_name || 'Sin ubicación') : `${formatNumber(tool.total_stock)} ${tool.unit} en total`;
+  const attrs = Object.entries(tool.attributes || {});
+  const attributesHtml = attrs.length ? attrs.map(([key,val]) => `<div class="detail-field"><span>${escapeHtml(key)}</span><strong>${escapeHtml(val || '—')}</strong></div>`).join('') : '';
+  const stockHtml = tool.tracking_type === 'cantidad' ? Object.entries(tool.stock_by_location || {}).map(([id,qty]) => `<div class="detail-field"><span>${escapeHtml(locationName(id))}</span><strong>${formatNumber(qty)} ${escapeHtml(tool.unit)}</strong></div>`).join('') : '';
+  const imageCards = (tool.images || []).filter(image => image.path).map(image =>
+    `<a class="detail-image-link" data-dropbox-link="${escapeHtml(image.path)}" href="#" target="_blank" rel="noopener"><img class="detail-image" data-dropbox-image="${escapeHtml(image.path)}" alt="Imagen ${image.slot} de ${escapeHtml(tool.name)}"><span>${escapeHtml(image.name || `Imagen ${image.slot}`)}</span></a>`
+  ).join('');
+  const attachmentsHtml = `<div class="detail-section-heading">Manual y fotografías (hasta 3)</div><div class="detail-attachments">
+    ${tool.manual_path ? `<a class="attachment-link" data-dropbox-link="${escapeHtml(tool.manual_path)}" href="#" target="_blank" rel="noopener"><span class="attachment-file-icon">PDF</span><span><strong>Manual de uso</strong><small>${escapeHtml(tool.manual_name || 'Abrir documento PDF')}</small></span><span class="attachment-open">Abrir ↗</span></a>` : `<div class="attachment-empty">Sin manual PDF añadido</div>`}
+    ${imageCards || '<div class="attachment-empty">Sin imágenes añadidas</div>'}
+  </div>`;
+  const historyHtml = history.length ? history.map(m => `<div class="history-row"><div class="history-date">${formatDate(m.date)}</div><div><strong>${escapeHtml(movementLabel(m.movement_type))}: ${escapeHtml(m.from_name || '—')} → ${escapeHtml(m.to_name || (m.movement_type==='baja'?'Baja':'—'))}</strong><p>${m.tracking_type==='cantidad'?`${formatNumber(m.quantity)} ${escapeHtml(m.unit)} · `:''}${m.responsible?`Responsable: ${escapeHtml(m.responsible)} · `:''}${m.due_date?`Devolución: ${formatDate(m.due_date)} · `:''}${escapeHtml(m.notes || '')}</p></div></div>`).join('') : '<div class="empty-alerts">No hay movimientos de esta ficha.</div>';
+  const controls = tool.tracking_type === 'individual'
+    ? `${tool.active ? `<button class="button button-secondary button-small" data-action="edit-tool" data-id="${tool.id}" type="button">Editar ficha</button><button class="button button-secondary button-small" data-action="assign-tool" data-id="${tool.id}" type="button">Trasladar</button>${tool.active ? `<button class="button button-danger button-small" data-action="deactivate-tool" data-id="${tool.id}" type="button">Dar de baja</button>` : ''}` : `<button class="button button-secondary button-small" data-action="reactivate-tool" data-id="${tool.id}" type="button">Reactivar</button>`}`
+    : `${tool.active ? `<button class="button button-secondary button-small" data-action="edit-tool" data-id="${tool.id}" type="button">Editar ficha</button><button class="button button-secondary button-small" data-action="quantity-move" data-id="${tool.id}" type="button">Mover stock</button>` : ''}`;
+  const body = `<div class="detail-top"><div><h3 class="detail-title">${escapeHtml(tool.name)}</h3><p class="detail-subtitle">${escapeHtml(tool.code || 'Sin código individual')}${tool.category ? ` · ${escapeHtml(tool.category)}` : ''}</p></div><div>${tool.active ? '<span class="status-chip active">Activa</span>' : '<span class="status-chip inactive">Inactiva</span>'}</div></div>
+    <div class="detail-grid">
+      ${tool.tracking_type==='individual' ? `<div class="detail-field"><span>Ubicación actual</span><strong>${escapeHtml(currentText)}</strong></div><div class="detail-field"><span>Responsable</span><strong>${escapeHtml(tool.responsible || '—')}</strong></div><div class="detail-field"><span>Devolución prevista</span><strong>${formatDate(tool.due_date)}</strong></div><div class="detail-field"><span>Fecha de caducidad</span><strong>${formatDate(tool.expiry_date)}${tool.expiry_ignored ? ' · aviso silenciado' : ''}</strong></div>` : `<div class="detail-field"><span>Existencias totales</span><strong>${formatNumber(tool.total_stock)} ${escapeHtml(tool.unit)}</strong></div><div class="detail-field"><span>Stock mínimo</span><strong>${formatNumber(tool.minimum_stock)} ${escapeHtml(tool.unit)}</strong></div><div class="detail-field"><span>Tipo de control</span><strong>Por cantidades</strong></div>`}
+      <div class="detail-field"><span>Tipo</span><strong>${escapeHtml(tool.category || tool.name)}</strong></div>
+      ${tool.brand ? `<div class="detail-field"><span>Marca</span><strong>${escapeHtml(tool.brand)}</strong></div>` : ''}
+      ${tool.model ? `<div class="detail-field"><span>Modelo</span><strong>${escapeHtml(tool.model)}</strong></div>` : ''}
+      ${tool.serial ? `<div class="detail-field"><span>Número de serie</span><strong>${escapeHtml(tool.serial)}</strong></div>` : ''}
+      ${tool.manufacture_date ? `<div class="detail-field"><span>Fabricación</span><strong>${escapeHtml(tool.manufacture_date)}</strong></div>` : ''}
+      ${tool.purchase_date ? `<div class="detail-field"><span>Compra</span><strong>${escapeHtml(tool.purchase_date)}</strong></div>` : ''}
+      ${attributesHtml}${stockHtml}
+      ${!tool.active ? `<div class="detail-field"><span>Fecha de baja</span><strong>${formatDate(tool.deactivated_at)}</strong></div><div class="detail-field"><span>Motivo</span><strong>${escapeHtml(tool.deactivation_reason || '—')}</strong></div>` : ''}
+      ${tool.notes ? `<div class="detail-field" style="grid-column:1/-1"><span>Observaciones</span><strong>${escapeHtml(tool.notes)}</strong></div>` : ''}
+      ${tool.source_file ? `<div class="detail-field" style="grid-column:1/-1"><span>Origen de los datos</span><strong>${escapeHtml(tool.source_file)}</strong></div>` : ''}
+    </div>
+    ${attachmentsHtml}
+    <div class="detail-section-heading">Historial de localizaciones y movimientos</div><div class="history-list">${historyHtml}</div>
+    <div style="display:flex;gap:7px;flex-wrap:wrap;margin-top:15px">${controls}</div>`;
+  openModal({ title:'Ficha de herramienta', description:tool.tracking_type==='individual' ? `Código ${tool.code}` : 'Control de existencias por localización', body, wide:true, kicker:'FICHA E HISTORIAL' });
+}
+
+function openDetailForLocation(id) { openLocationModal(id); }
+function locationAction(id, active) {
+  const location = getLocation(id);
+  if (!location) return;
+  const message = active
+    ? `¿Reactivar “${location.name}”? Volverá a estar disponible en los formularios de destino.`
+    : `¿Desactivar “${location.name}”? Solo se podrá hacer si no tiene herramientas ni existencias asignadas.`;
+  if (!window.confirm(message)) return;
+  postAction('set_location_active', { id:location.id, active }).then(async () => {
+    await loadState(); toast(active ? 'Localización reactivada.' : 'Localización desactivada.');
+  }).catch(error => toast(error.message, 'error'));
+}
+
+function renderToolQueryResults(term) {
+  const root = $('#toolQueryResult');
+  if (!root) return;
+  const q = normalize(term);
+  if (!q) { root.innerHTML = ''; return; }
+  const exact = state.tools.filter(tool => normalize(tool.code) === q);
+  const matches = exact.length ? exact : state.tools.filter(tool => normalize([tool.code,tool.name,tool.category,tool.brand,tool.model,tool.serial].join(' ')).includes(q));
+  if (!matches.length) { root.innerHTML = `<div class="empty-alerts">No se encontró ninguna herramienta con “${escapeHtml(term)}”.</div>`; return; }
+  root.innerHTML = matches.slice(0,12).map(tool => `<div class="result-card"><div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start"><div><h3>${escapeHtml(tool.name)} ${tool.code ? `<span class="mono">· ${escapeHtml(tool.code)}</span>` : ''}</h3><p>${escapeHtml(toolSubtitle(tool))}</p><p>${tool.tracking_type==='individual' ? `Ubicación actual: ${escapeHtml(tool.current_location_name || 'Sin ubicación')}` : `Stock: ${formatNumber(tool.total_stock)} ${escapeHtml(tool.unit)}`}${tool.active?'':' · Ficha inactiva'}</p></div><button class="button button-quiet button-small" data-action="show-tool" data-id="${tool.id}" type="button">Ver ficha</button></div></div>`).join('');
+}
+function renderLocationQueryResult(result) {
+  const root = $('#locationQueryResult');
+  if (!root) return;
+  const rows = result.results || [];
+  const htmlRows = rows.map(item => `<tr><td><div class="cell-primary">${escapeHtml(item.name)}</div><div class="cell-secondary">${escapeHtml(item.code || item.category || 'Por cantidad')}</div></td><td>${item.tracking_type==='cantidad'?'Por cantidad':'Individual'}</td><td>${formatNumber(item.quantity)} ${escapeHtml(item.unit)}</td><td>${escapeHtml(item.responsible || '—')}</td><td>${item.due_date ? formatDate(item.due_date) : '—'}</td></tr>`).join('');
+  root.innerHTML = `<div class="result-card"><h3>${escapeHtml(result.location)} · ${formatDate(result.date)}</h3><p>${rows.length} registros encontrados en esa fecha.</p></div>${rows.length ? `<div class="result-table"><table><thead><tr><th>Herramienta / material</th><th>Control</th><th>Cantidad</th><th>Responsable</th><th>Devolución</th></tr></thead><tbody>${htmlRows}</tbody></table></div>` : '<div class="empty-alerts">No constan herramientas ni existencias en esa localización para la fecha indicada.</div>'}`;
+}
+
+function showExpiryAlert() {
+  const expired = state.tools.filter(tool => tool.active && tool.tracking_type === 'individual' && tool.expiry_date && tool.expiry_date <= todayISO() && !tool.expiry_ignored);
+  if (!expired.length) return;
+  const rows = expired.map(tool => `<div class="expiry-row">
+    <div class="expiry-row-main"><div class="expiry-row-title">${escapeHtml(tool.name)} <span class="mono">${escapeHtml(tool.code || '')}</span></div>
+      <div class="expiry-row-meta">Caducó el ${formatDate(tool.expiry_date)} · ${escapeHtml(tool.current_location_name || 'Sin ubicación')}</div>
+      ${tool.responsible ? `<div class="expiry-row-meta">Responsable: ${escapeHtml(tool.responsible)}</div>` : ''}
+    </div>
+    <label class="expiry-ignore"><input type="checkbox" name="ignore_expiry" value="${tool.id}"><span>No tener más en cuenta este artículo</span></label>
+  </div>`).join('');
+  const body = `<div class="inline-info warn" style="margin-bottom:12px"><span class="info-badge">!</span><span>Hay artículos cuya fecha de caducidad ha vencido. Este aviso volverá a aparecer al abrir la aplicación hasta que marques los artículos que ya no quieras supervisar y guardes la selección. Esto no da de baja la ficha.</span></div>
+    <div class="expiry-list">${rows}</div>`;
+  openModal({
+    title:'Artículos con caducidad vencida',
+    description:`${expired.length} ${expired.length === 1 ? 'artículo necesita' : 'artículos necesitan'} revisión.`,
+    body, wide:true, kicker:'AVISO AL INICIAR', submitText:'Guardar selección', cancelText:'Cerrar por ahora',
+    onSubmit:async fd => {
+      const ids = fd.getAll('ignore_expiry');
+      if (!ids.length) throw new Error('Marca la casilla de al menos un artículo o pulsa “Cerrar por ahora”.');
+      for (const id of ids) await postAction('ignore_expiry', { tool_id:id });
+      return `Se dejó de avisar por ${ids.length} ${ids.length === 1 ? 'artículo' : 'artículos'}. La ficha y su fecha se conservan.`;
+    }
+  });
+}
+
+function openBackup() {
+  postAction('backup').then(result => toast(`Copia guardada en ${result.folder}/${result.name}`)).catch(error => toast(error.message, 'error'));
+}
+function csvEscape(value) { return `"${String(value ?? '').replace(/"/g, '""')}"`; }
+function downloadCsv(filename, rows) {
+  const text = '\ufeff' + rows.map(row => row.map(csvEscape).join(';')).join('\r\n');
+  const blob = new Blob([text], { type:'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function exportInventoryCsv() {
+  const rows = [['Código interno','Nombre','Categoría','Control','Marca','Modelo','Nº serie','Localización','Cantidad','Unidad','Activo','Fecha fabricación','Fecha compra','Fecha caducidad','Aviso caducidad','Responsable','Devolución prevista','Observaciones']];
+  state.tools.forEach(tool => {
+    if (tool.tracking_type === 'individual') {
+      rows.push([tool.code,tool.name,tool.category,'Individual',tool.brand,tool.model,tool.serial,tool.current_location_name || 'Sin ubicación',1,'ud.',tool.active?'Sí':'No',tool.manufacture_date,tool.purchase_date,tool.expiry_date,tool.expiry_ignored?'Silenciado':(tool.expired?'Vencida':'Supervisada'),tool.responsible,tool.due_date,tool.notes]);
+    } else {
+      const entries = Object.entries(tool.stock_by_location || {});
+      if (!entries.length) rows.push(['',tool.name,tool.category,'Por cantidad','','','','Sin existencias',0,tool.unit,tool.active?'Sí':'No','','','','','','',tool.notes]);
+      entries.forEach(([id, qty]) => rows.push(['',tool.name,tool.category,'Por cantidad','','','',''+locationName(id),qty,tool.unit,tool.active?'Sí':'No','','','','','','',tool.notes]));
+    }
+  });
+  downloadCsv(`inventario_herramientas_${todayISO()}.csv`, rows);
+}
+function exportMovementsCsv() {
+  const rows = [['Fecha','Código','Herramienta','Movimiento','Origen','Destino','Cantidad','Unidad','Responsable','Devolución prevista','Observaciones']];
+  state.movements.forEach(m => rows.push([m.date,m.tool_code,m.tool_name,movementLabel(m.movement_type),m.from_name,m.to_name,m.quantity,m.unit,m.responsible,m.due_date,m.notes]));
+  downloadCsv(`historial_movimientos_${todayISO()}.csv`, rows);
+}
+
+async function handleAction(action, id) {
+  switch (action) {
+    case 'create-individual': openAddIndividual(); break;
+    case 'create-quantity': openAddQuantity(); break;
+    case 'create-location': openLocationModal(); break;
+    case 'edit-location': openDetailForLocation(id); break;
+    case 'deactivate-location': locationAction(id, false); break;
+    case 'reactivate-location': locationAction(id, true); break;
+    case 'edit-tool': openEditTool(id); break;
+    case 'show-tool': openDetail(id); break;
+    case 'assign-tool': openAssignmentModal(id || ''); break;
+    case 'quantity-move': openQuantityMoveModal(id || ''); break;
+    case 'deactivate-tool': openDeactivateTool(id); break;
+    case 'reactivate-tool': openReactivateTool(id); break;
+    case 'export-csv': exportInventoryCsv(); break;
+    case 'export-movements': exportMovementsCsv(); break;
+    case 'go-locations': showPage('locations'); break;
+    case 'go-movements': showPage('movements'); break;
+    case 'query': showPage('queries'); break;
+    case 'dropbox-connect':
+      try { await window.ObraStore.startOAuth(); } catch (error) { toast(error.message, 'error'); }
+      break;
+    case 'dropbox-disconnect':
+      if (window.confirm('¿Desconectar Dropbox solo en este dispositivo? El archivo y los datos no se borrarán.')) {
+        await window.ObraStore.disconnect();
+        state = emptyAppState(); workbookLoaded = false; currentPage = 'settings';
+        await loadState({ silent:true }); toast('Dropbox desconectado en este dispositivo.');
+      }
+      break;
+    case 'dropbox-sync':
+      await loadState({ silent:true });
+      if (workbookLoaded) toast('Libro de Dropbox sincronizado.');
+      else toast(loadError || 'No se pudo sincronizar.', 'error');
+      break;
+    case 'dropbox-create-workbook':
+      if (window.confirm('No se encontró un libro en la ruta configurada. ¿Crear allí una plantilla vacía? Esta acción no importará los datos de la base antigua.')) {
+        try {
+          state = await window.ObraStore.createWorkbook();
+          workbookLoaded = true; loadError = ''; hasLoadedState = true; currentPage = 'dashboard';
+          renderPage(); updateConnectionStatus(); toast('Plantilla de datos creada en Dropbox.');
+        } catch (error) { toast(error.message, 'error'); }
+      }
+      break;
+    case 'backup': openBackup(); break;
+    case 'set-theme': {
+      const theme = id === 'light' ? 'light' : 'dark';
+      window.ObraStore.savePrefs({ theme }); applyTheme(theme); renderPage();
+      break;
+    }
+    case 'local-password': openLocalPasswordSettings(); break;
+    default: break;
+  }
+}
+
+// Navegación, cierre automático por inactividad y acciones dinámicas.
+document.addEventListener('pointerdown', noteUserActivity, { passive:true });
+document.addEventListener('touchstart', noteUserActivity, { passive:true });
+document.addEventListener('keydown', noteUserActivity);
+document.addEventListener('input', noteUserActivity);
+document.addEventListener('change', noteUserActivity);
+window.addEventListener('scroll', noteUserActivity, { passive:true });
+document.addEventListener('visibilitychange', checkIdleWhenVisible);
+window.addEventListener('focus', checkIdleWhenVisible);
+$$('.nav-button').forEach(button => button.addEventListener('click', () => showPage(button.dataset.page)));
+$('#pageRoot').addEventListener('click', event => {
+  const button = event.target.closest('[data-action]');
+  if (button) handleAction(button.dataset.action, button.dataset.id || button.dataset.theme || '').catch(error => toast(error.message, 'error'));
+});
+$('#modalRoot').addEventListener('click', event => {
+  if (modalCanClose && (event.target.closest('[data-modal-close]') || event.target.classList.contains('modal-backdrop'))) {
+    closeModal(); return;
+  }
+  const button = event.target.closest('[data-action]');
+  if (button) handleAction(button.dataset.action, button.dataset.id || button.dataset.theme || '').catch(error => toast(error.message, 'error'));
+});
+document.addEventListener('keydown', event => { if (modalCanClose && event.key === 'Escape' && $('#modalRoot .modal-backdrop')) closeModal(); });
+$('#backupBtn').addEventListener('click', openBackup);
+$('#lockBtn').addEventListener('click', lockLocalApp);
+$('#pageRoot').addEventListener('input', event => {
+  if (event.target.id === 'inventorySearch') { inventoryFilters.query = event.target.value; renderInventoryRows(); }
+  if (event.target.id === 'movementSearch') { movementQuery = event.target.value; renderMovementRows(); }
+});
+$('#pageRoot').addEventListener('change', event => {
+  if (event.target.id === 'inventoryLocation') { inventoryFilters.location = event.target.value; renderInventoryRows(); }
+  if (event.target.id === 'inventoryTracking') { inventoryFilters.tracking = event.target.value; renderInventoryRows(); }
+  if (event.target.id === 'inventoryStatus') { inventoryFilters.status = event.target.value; renderInventoryRows(); }
+});
+$('#pageRoot').addEventListener('submit', async event => {
+  if (event.target.id === 'appSettingsForm') {
+    event.preventDefault();
+    const form = event.target, button = form.querySelector('button[type=submit]');
+    const previous = button.textContent; button.disabled = true; button.textContent = 'Guardando…';
+    try {
+      const fd = new FormData(form);
+      const previousPrefs = window.ObraStore.getPrefs();
+      window.ObraStore.savePrefs({
+        appKey:String(fd.get('appKey') || ''),
+        workbookPath:String(fd.get('workbookPath') || ''),
+        attachmentsPath:String(fd.get('attachmentsPath') || ''),
+        backupPolicy:String(fd.get('backupPolicy') || 'daily'),
+        backupPath:String(fd.get('backupPath') || ''),
+        retention:Number(fd.get('retention') || 10),
+      });
+      applyTheme(window.ObraStore.getPrefs().theme);
+      const nextPrefs = window.ObraStore.getPrefs();
+      if (previousPrefs.appKey !== nextPrefs.appKey || previousPrefs.workbookPath !== nextPrefs.workbookPath) {
+        state = emptyAppState(); workbookLoaded = false;
+        await loadState({ silent:true });
+      } else { updateConnectionStatus(); renderPage(); }
+      toast('Configuración guardada solo en este dispositivo.');
+    } catch (error) { toast(error.message, 'error'); }
+    finally { const submit = $('#pageRoot #appSettingsForm button[type=submit]'); if (submit) { submit.disabled = false; submit.textContent = previous; } }
+  }
+  if (event.target.id === 'toolQueryForm') {
+    event.preventDefault();
+    renderToolQueryResults($('#toolQueryText').value);
+  }
+  if (event.target.id === 'locationQueryForm') {
+    event.preventDefault();
+    const button = event.target.querySelector('button[type=submit]');
+    const previous = button.textContent; button.disabled = true; button.textContent = 'Consultando…';
+    try {
+      const result = await postAction('query_location', Object.fromEntries(new FormData(event.target).entries()));
+      renderLocationQueryResult(result);
+    } catch (error) {
+      const root = $('#locationQueryResult');
+      if (root) root.innerHTML = `<div class="modal-error">${escapeHtml(error.message)}</div>`;
+    } finally { button.disabled = false; button.textContent = previous; }
+  }
+});
+
+async function bootApp() {
+  applyTheme(window.ObraStore.getPrefs().theme);
+  updateConnectionStatus();
+  try {
+    await window.ObraStore.initialize();
+    updateConnectionStatus();
+    if (window.ObraStore.getPrefs().localPassword && !localUnlocked) { showLocalUnlock(); return; }
+    await loadState({ silent:true });
+    if (loadError) toast(loadError, 'error');
+    if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('./sw.js').catch(() => {});
+  } catch (error) {
+    loadError = error.message || 'No se pudo iniciar ObraStock.';
+    state = emptyAppState(); hasLoadedState = true; currentPage = 'settings';
+    renderPage(); updateConnectionStatus(); toast(loadError, 'error');
+  }
+}
+bootApp();

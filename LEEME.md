@@ -1,0 +1,57 @@
+# ObraStock PWA 0.4.6 · guía rápida
+
+## Qué cambia
+
+Esta versión es una **aplicación web instalable e independiente en cada dispositivo**. Ya no necesita que el Mac actúe como servidor: el iPad y el Mac abren su propia instalación y cada uno se conecta directamente a Dropbox. El libro XLSX de Dropbox es la base compartida; usad solo un dispositivo a la vez.
+
+- Libro activo preparado en Dropbox: `/Apps/ObraStockManolo/Modelo_inventario.xlsx`.
+- Se han importado **4 localizaciones, 20 fichas y 24 movimientos** desde una copia de la base SQLite anterior. El archivo SQLite original no se modificó.
+- Las hojas del libro son `Control`, `Localizaciones`, `Herramientas`, `Movimientos` y `Adjuntos`.
+- El programa y sus archivos estáticos no contienen el inventario. El código puede estar en un repositorio público; los datos y las autorizaciones permanecen en Dropbox y en cada navegador.
+
+## Antes de usarla
+
+1. Publica los archivos de este paquete en una web HTTPS. Consulta `PUBLICAR.md`.
+2. Registra **una sola aplicación de Dropbox** llamada `ObraStockManolo`, con acceso **App Folder** y PKCE. No uses la contraseña de Dropbox ni un secreto de cliente dentro del código.
+3. En el apartado **Configuración**, copia la App Key, guarda y pulsa **Conectar con Dropbox**. La pantalla de configuración muestra la URL de retorno que hay que registrar en Dropbox.
+4. Repite la App Key y la autorización en cada dispositivo. La configuración, el tema, la contraseña local y el permiso OAuth se guardan por separado en el iPad y en el Mac.
+5. Para instalarla en el iPad, abre la dirección publicada en Safari y usa **Compartir → Añadir a pantalla de inicio**. En el Mac, usa la opción del navegador para instalar/añadir la web al Dock.
+
+El libro ya está en la carpeta de aplicación de Dropbox que corresponde a `ObraStockManolo`. Con el permiso App Folder, la ruta que se introduce en Configuración es `/Modelo_inventario.xlsx` (la ruta API es relativa a esa carpeta). La app crea `Adjuntos` y `Copias_de_seguridad` cuando se necesitan.
+
+## Uso y sincronización
+
+- Al abrir, la app descarga el libro desde Dropbox. Cada cambio se sube al momento.
+- Antes de guardar se comprueba la revisión del archivo. Si Dropbox detecta que el libro cambió, la app no pisa la versión nueva: vuelve a descargarla y pide revisar/reintentar.
+- No editéis el Excel con Numbers o Excel mientras la aplicación lo está usando. Cerrad o sincronizad un dispositivo antes de pasar al otro.
+- Se necesita Internet para consultar o guardar la base compartida. La app puede recordar su interfaz sin conexión, pero no promete edición offline ni sincronización aplazada.
+- Los adjuntos se suben a Dropbox con un nombre único y quedan referenciados en la hoja `Adjuntos`.
+
+## Configuración por dispositivo
+
+En **Configuración** puedes:
+
+- guardar la App Key, la ruta del libro y la carpeta de adjuntos;
+- conectar o desconectar Dropbox solo en ese dispositivo, o sincronizar de nuevo;
+- elegir tema claro u oscuro;
+- activar, cambiar o quitar una contraseña local;
+- elegir copias manuales, antes de cada cambio, diarias o semanales, su carpeta y cuántas conservar.
+
+Valores iniciales acordados: **copia diaria y conservar las últimas 10**. La copia diaria se crea al guardar el primer cambio del día, mientras la app está abierta y conectada; si el libro no cambia ese día, no se genera. Al superar diez copias, se eliminan las más antiguas. Incluye una copia del libro y los adjuntos vinculados. No es un proceso programado cuando la PWA está cerrada o suspendida. Puedes cambiar la política y el límite en Configuración; esos ajustes siguen siendo independientes por dispositivo.
+
+La contraseña local es opcional y se guarda como verificador PBKDF2; bloquea la interfaz de esa instalación tras 30 minutos de inactividad. **No cifra los archivos de Dropbox ni sustituye la protección de la cuenta o del dispositivo.** La autorización y los tokens OAuth también quedan almacenados en el navegador de ese dispositivo; no se suben al repositorio ni al libro.
+
+## Licencia y auditoría
+
+El código de ObraStock se distribuye bajo **GNU AGPL v3 o cualquier versión posterior**. Si alguien publica una versión modificada para que otras personas la usen por red, debe ofrecer a esos usuarios acceso gratuito al código fuente correspondiente. No exige enviar cambios al repositorio original ni garantiza que una copia modificada sea segura: conviene revisar la fuente antes de instalarla. La interfaz incluye una página **Código y licencia** con los archivos fuente de la versión publicada.
+
+La licencia cubre el software, no el inventario privado de Dropbox, los adjuntos, los tokens OAuth ni los datos de las cuentas. SheetJS Community Edition en `vendor/` mantiene su licencia independiente Apache 2.0. Texto de la licencia del proyecto: `LICENSE`; avisos y alcance: `COPYRIGHT`.
+
+## Archivos
+
+- `index.html`, `app.js`, `storage.js`, `style.css`, `settings.css`: interfaz y conexión directa con Dropbox mediante OAuth PKCE.
+- `source.html`, `LICENSE`, `COPYRIGHT`: página pública de código/licencia y avisos del proyecto.
+- `vendor/xlsx.full.min.js`: lector/escritor XLSX incluido localmente (SheetJS Community Edition; licencia en `vendor/SHEETJS-LICENSE.txt`).
+- `sw.js`, `manifest.webmanifest`, iconos: instalación PWA y caché de la interfaz.
+- `tests/`: pruebas con hojas ficticias; no incluye el inventario real.
+- `PUBLICAR.md`: pasos de publicación HTTPS y registro de Dropbox.

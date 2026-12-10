@@ -1,0 +1,921 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later
+ * ObraStock PWA: almacenamiento XLSX en Dropbox, OAuth PKCE y ajustes por dispositivo.
+ */
+(() => {
+  'use strict';
+
+  const PREF_KEY = 'obrastock.prefs.v1';
+  const AUTH_KEY = 'obrastock.dropbox.auth.v1';
+  const OAUTH_KEY = 'obrastock.dropbox.oauth_pending.v1';
+  const XLSX = window.XLSX;
+  const HEADERS = {
+    Control: ['clave', 'valor'],
+    Localizaciones: ['location_id', 'name', 'kind', 'active', 'notes', 'created_at'],
+    Herramientas: ['tool_id', 'code', 'tracking_type', 'name', 'category', 'brand', 'model', 'serial', 'manufacture_date', 'purchase_date', 'expiry_date', 'expiry_ignored', 'attributes_json', 'notes', 'unit', 'minimum_stock', 'active', 'deactivated_at', 'deactivation_reason', 'source_file'],
+    Movimientos: ['movement_id', 'tool_id', 'effective_date', 'movement_type', 'from_location_id', 'to_location_id', 'quantity', 'responsible', 'due_date', 'notes', 'created_at'],
+    Adjuntos: ['attachment_id', 'tool_id', 'kind', 'slot', 'dropbox_path', 'name', 'mime_type', 'size_bytes', 'created_at'],
+  };
+  const DEFAULT_PREFS = {
+    appKey: '',
+    workbookPath: '/Modelo_inventario.xlsx',
+    attachmentsPath: '/Adjuntos',
+    backupPath: '/Copias_de_seguridad',
+    backupPolicy: 'daily',
+    retention: 10,
+    theme: 'dark',
+    localPassword: null,
+  };
+
+  function safeJson(text, fallback) {
+    try { return JSON.parse(text); } catch (_) { return fallback; }
+  }
+  function readPrefs() {
+    const saved = safeJson(localStorage.getItem(PREF_KEY) || '{}', {});
+    return { ...DEFAULT_PREFS, ...(saved && typeof saved === 'object' ? saved : {}) };
+  }
+  let prefs = readPrefs();
+  function getPrefs() { return { ...prefs }; }
+  function savePrefs(changes) {
+    const oldAppKey = prefs.appKey;
+    const oldWorkbookPath = prefs.workbookPath;
+    const next = { ...prefs, ...changes };
+    next.appKey = String(next.appKey || '').trim();
+    next.workbookPath = normalizeDropboxPath(next.workbookPath || DEFAULT_PREFS.workbookPath);
+    next.attachmentsPath = normalizeDropboxPath(next.attachmentsPath || DEFAULT_PREFS.attachmentsPath);
+    next.backupPath = normalizeDropboxPath(next.backupPath || DEFAULT_PREFS.backupPath);
+    const retention = Number(next.retention);
+    next.retention = Number.isFinite(retention) ? Math.floor(Math.max(0, Math.min(100, retention))) : DEFAULT_PREFS.retention;
+    if (!['manual', 'before_each', 'daily', 'weekly'].includes(next.backupPolicy)) next.backupPolicy = 'daily';
+    if (!['dark', 'light'].includes(next.theme)) next.theme = 'dark';
+    const keyChanged = next.appKey !== oldAppKey;
+    const pathChanged = next.workbookPath !== oldWorkbookPath;
+    if (keyChanged) clearAuth();
+    prefs = next;
+    if (keyChanged || pathChanged) {
+      documentData = null;
+      workbookRev = '';
+      workbookBytes = null;
+      if (keyChanged) accountInfo = null;
+    }
+    localStorage.setItem(PREF_KEY, JSON.stringify(prefs));
+    return getPrefs();
+  }
+  function normalizeDropboxPath(value) {
+    let path = String(value || '').trim().replace(/\\/g, '/');
+    if (!path.startsWith('/')) path = `/${path}`;
+    path = path.replace(/\/{2,}/g, '/');
+    if (path.length > 1) path = path.replace(/\/$/, '');
+    if (path.split('/').some(part => part === '.' || part === '..')) throw new Error('La ruta de Dropbox no puede contener segmentos . o ..');
+    return path || '/';
+  }
+  function getAuth() { return safeJson(localStorage.getItem(AUTH_KEY) || 'null', null); }
+  function setAuth(value) { localStorage.setItem(AUTH_KEY, JSON.stringify(value)); }
+  function clearAuth() { localStorage.removeItem(AUTH_KEY); }
+  function accountLabel() { return getAuth()?.account?.name?.display_name || getAuth()?.account?.email || ''; }
+
+  function base64Url(bytes) {
+    let binary = '';
+    for (const b of bytes) binary += String.fromCharCode(b);
+    return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  function randomString(length = 64) {
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~';
+    const bytes = crypto.getRandomValues(new Uint8Array(length));
+    return [...bytes].map(b => alphabet[b % alphabet.length]).join('');
+  }
+  function redirectUri() {
+    const url = new URL(window.location.href);
+    url.search = '';
+    url.hash = '';
+    return url.href;
+  }
+  async function sha256(text) {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+    return base64Url(new Uint8Array(digest));
+  }
+
+  async function handleOAuthReturn() {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    const returnedState = params.get('state');
+    const denied = params.get('error_description') || params.get('error');
+    if (!code && !denied) return false;
+    const pending = safeJson(sessionStorage.getItem(OAUTH_KEY) || 'null', null);
+    history.replaceState({}, document.title, redirectUri());
+    sessionStorage.removeItem(OAUTH_KEY);
+    if (denied) throw new Error(`Dropbox no autorizó la conexión: ${denied}`);
+    if (!pending || !returnedState || pending.state !== returnedState || pending.appKey !== prefs.appKey) {
+      throw new Error('La respuesta de Dropbox no coincide con esta solicitud. Pulsa «Conectar con Dropbox» otra vez.');
+    }
+    const body = new URLSearchParams({
+      client_id: prefs.appKey,
+      code,
+      grant_type: 'authorization_code',
+      redirect_uri: pending.redirectUri,
+      code_verifier: pending.verifier,
+    });
+    const response = await fetch('https://api.dropbox.com/oauth2/token', {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body,
+      cache: 'no-store',
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload.error_description || payload.error || 'Dropbox no pudo completar la autorización. Comprueba la App Key y la URL de retorno.');
+    const token = {
+      access_token: payload.access_token,
+      refresh_token: payload.refresh_token || '',
+      expires_at: Date.now() + (Number(payload.expires_in) || 14400) * 1000,
+      account: null,
+    };
+    setAuth(token);
+    const account = await rpc('/users/get_current_account', null);
+    token.account = account;
+    setAuth(token);
+    return true;
+  }
+
+  async function startOAuth() {
+    if (!prefs.appKey) throw new Error('Primero guarda la App Key de Dropbox en Configuración.');
+    if (!window.isSecureContext) throw new Error('La conexión de Dropbox requiere abrir la aplicación desde una dirección HTTPS segura.');
+    const verifier = randomString(64);
+    const state = randomString(32);
+    const uri = redirectUri();
+    sessionStorage.setItem(OAUTH_KEY, JSON.stringify({ verifier, state, redirectUri: uri, appKey: prefs.appKey }));
+    const challenge = await sha256(verifier);
+    const query = new URLSearchParams({
+      client_id: prefs.appKey,
+      response_type: 'code',
+      redirect_uri: uri,
+      code_challenge: challenge,
+      code_challenge_method: 'S256',
+      state,
+      token_access_type: 'offline',
+      scope: 'account_info.read files.metadata.read files.metadata.write files.content.read files.content.write',
+      include_granted_scopes: 'user',
+    });
+    window.location.assign(`https://www.dropbox.com/oauth2/authorize?${query.toString()}`);
+  }
+
+  async function accessToken(forceRefresh = false) {
+    const auth = getAuth();
+    if (!auth?.access_token) throw new Error('Dropbox no está conectado en este dispositivo. Abre Configuración y pulsa «Conectar con Dropbox».');
+    if (!forceRefresh && auth.expires_at > Date.now() + 60_000) return auth.access_token;
+    if (!auth.refresh_token) {
+      clearAuth();
+      throw new Error('La sesión de Dropbox caducó. Vuelve a autorizar este dispositivo desde Configuración.');
+    }
+    const body = new URLSearchParams({
+      grant_type: 'refresh_token',
+      refresh_token: auth.refresh_token,
+      client_id: prefs.appKey,
+    });
+    const response = await fetch('https://api.dropbox.com/oauth2/token', {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body,
+      cache: 'no-store',
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      if (response.status === 400 || response.status === 401) clearAuth();
+      throw new Error(payload.error_description || payload.error || 'No se pudo renovar la autorización de Dropbox. Vuelve a conectarlo.');
+    }
+    const updated = {
+      ...auth,
+      access_token: payload.access_token,
+      expires_at: Date.now() + (Number(payload.expires_in) || 14400) * 1000,
+    };
+    setAuth(updated);
+    return updated.access_token;
+  }
+
+  function dropboxError(payload, status) {
+    const summary = payload?.error_summary || payload?.error?.error_summary || payload?.error?.['.tag'] || payload?.error_description || payload?.error || '';
+    if (status === 401) return 'Dropbox ha rechazado la sesión. Vuelve a conectar esta instalación.';
+    if (status === 409 && String(summary).includes('conflict')) return 'Dropbox detectó un cambio o conflicto en el archivo. Sincroniza de nuevo antes de guardar.';
+    if (status === 409 && String(summary).includes('not_found')) return 'No encuentro ese archivo o carpeta en Dropbox. Comprueba la ruta configurada.';
+    if (status === 409 && String(summary).includes('insufficient_space')) return 'No hay espacio suficiente en Dropbox para guardar el archivo.';
+    if (status === 403) return 'Dropbox no concedió los permisos necesarios. Revisa los permisos de la aplicación en Dropbox.';
+    return summary ? `Dropbox: ${summary}` : `Dropbox devolvió un error (${status}).`;
+  }
+  async function rpc(endpoint, body) {
+    let token = await accessToken();
+    const makeRequest = t => fetch(`https://api.dropboxapi.com/2${endpoint}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${t}`, 'Content-Type': 'application/json' },
+      body: body === null ? undefined : JSON.stringify(body),
+      cache: 'no-store',
+    });
+    let response = await makeRequest(token);
+    if (response.status === 401 && getAuth()?.refresh_token) {
+      token = await accessToken(true);
+      response = await makeRequest(token);
+    }
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(dropboxError(payload, response.status));
+    return payload;
+  }
+  async function downloadFile(path) {
+    let token = await accessToken();
+    const makeRequest = t => fetch('https://content.dropboxapi.com/2/files/download', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${t}`, 'Dropbox-API-Arg': JSON.stringify({ path }) },
+      cache: 'no-store',
+    });
+    let response = await makeRequest(token);
+    if (response.status === 401 && getAuth()?.refresh_token) {
+      token = await accessToken(true);
+      response = await makeRequest(token);
+    }
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      throw new Error(dropboxError(payload, response.status));
+    }
+    const meta = safeJson(response.headers.get('Dropbox-API-Result') || '{}', {});
+    return { bytes: new Uint8Array(await response.arrayBuffer()), meta };
+  }
+  async function uploadFile(path, bytes, mode = 'add', rev = '') {
+    const writeMode = rev ? { '.tag': 'update', update: rev } : { '.tag': mode };
+    let token = await accessToken();
+    const makeRequest = t => fetch('https://content.dropboxapi.com/2/files/upload', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${t}`,
+        'Content-Type': 'application/octet-stream',
+        'Dropbox-API-Arg': JSON.stringify({ path, mode: writeMode, autorename: false, mute: true }),
+      },
+      body: bytes,
+      cache: 'no-store',
+    });
+    let response = await makeRequest(token);
+    if (response.status === 401 && getAuth()?.refresh_token) {
+      token = await accessToken(true);
+      response = await makeRequest(token);
+    }
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(dropboxError(payload, response.status));
+    return payload;
+  }
+  async function getMetadata(path) { return rpc('/files/get_metadata', { path, include_media_info: false, include_deleted: false }); }
+  async function createFolder(path) {
+    try { return await rpc('/files/create_folder_v2', { path, autorename: false }); }
+    catch (error) {
+      if (/conflict\/folder|already exists|path\/conflict/i.test(error.message)) return { ok: true, exists: true };
+      throw error;
+    }
+  }
+  async function ensureFolderTree(path) {
+    const normalized = normalizeDropboxPath(path);
+    if (normalized === '/') return;
+    let current = '';
+    for (const part of normalized.split('/').filter(Boolean)) {
+      current += `/${part}`;
+      await createFolder(current);
+    }
+  }
+  async function listFolder(path) {
+    const all = [];
+    let result = await rpc('/files/list_folder', { path, recursive: false, include_deleted: false, include_mounted_folders: false, limit: 2000 });
+    all.push(...(result.entries || []));
+    while (result.has_more) {
+      result = await rpc('/files/list_folder/continue', { cursor: result.cursor });
+      all.push(...(result.entries || []));
+    }
+    return all;
+  }
+  async function copyFile(fromPath, toPath) { return rpc('/files/copy_v2', { from_path: fromPath, to_path: toPath, autorename: false }); }
+  async function deleteFile(path) { return rpc('/files/delete_v2', { path }); }
+  async function temporaryLink(path) {
+    const result = await rpc('/files/get_temporary_link', { path });
+    return result.link;
+  }
+  async function revokeToken() {
+    const auth = getAuth();
+    if (auth?.access_token) {
+      try {
+        await fetch('https://api.dropboxapi.com/2/auth/token/revoke', {
+          method: 'POST', headers: { Authorization: `Bearer ${auth.access_token}` }, cache: 'no-store',
+        });
+      } catch (_) {}
+    }
+    clearAuth();
+  }
+
+  function clean(value, max = 500) { return String(value ?? '').trim().slice(0, max); }
+  function number(value, fallback = 0) {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : fallback;
+  }
+  function yes(value) { return value === true || value === 1 || ['1', 'true', 'yes', 'on', 'sí'].includes(String(value ?? '').toLowerCase()); }
+  function idValue(value) { return value === '' || value === null || value === undefined ? null : number(value, null); }
+  function isoNow() { return new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'); }
+  function dateToday() { return new Date().toISOString().slice(0, 10); }
+  function validateDate(value, field = 'fecha') {
+    const text = clean(value, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(text) || Number.isNaN(Date.parse(`${text}T00:00:00Z`))) throw new Error(`Indica ${field} con formato día/mes/año.`);
+    const [y, m, d] = text.split('-').map(Number);
+    const check = new Date(Date.UTC(y, m - 1, d));
+    if (check.getUTCFullYear() !== y || check.getUTCMonth() !== m - 1 || check.getUTCDate() !== d) throw new Error(`La ${field} no es válida.`);
+    return text;
+  }
+  function optionalDate(value, label = 'fecha prevista de devolución') { return clean(value, 10) ? validateDate(value, label) : ''; }
+  function parseAttributes(value) {
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      return Object.fromEntries(Object.entries(value).map(([k, v]) => [clean(k, 100), clean(v, 300)]).filter(([k]) => k));
+    }
+    const text = String(value || '');
+    const parsed = safeJson(text, null);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parseAttributes(parsed);
+    const result = {};
+    for (const line of text.split(/\r?\n/)) {
+      const i = line.indexOf(':');
+      if (i > 0) { const k = clean(line.slice(0, i), 100); if (k) result[k] = clean(line.slice(i + 1), 300); }
+    }
+    return result;
+  }
+  function sameName(a, b) { return clean(a).toLocaleLowerCase('es') === clean(b).toLocaleLowerCase('es'); }
+  function highestId(rows, key) { return rows.reduce((n, row) => Math.max(n, number(row[key], 0)), 0) + 1; }
+  function asId(value, message) {
+    const n = Number(value);
+    if (!Number.isInteger(n) || n <= 0) throw new Error(message);
+    return n;
+  }
+  function ensureTool(doc, value) {
+    const id = asId(value, 'Selecciona una herramienta válida.');
+    const row = doc.tools.find(t => Number(t.tool_id) === id);
+    if (!row) throw new Error('No encuentro esa herramienta.');
+    return row;
+  }
+  function ensureLocation(doc, value, active = false) {
+    const id = asId(value, 'Selecciona una localización válida.');
+    const row = doc.locations.find(l => Number(l.location_id) === id);
+    if (!row) throw new Error('No encuentro esa localización.');
+    if (active && !yes(row.active)) throw new Error('Esa localización está inactiva; elige una localización activa.');
+    return row;
+  }
+  function latestMovement(doc, toolId) {
+    return doc.movements.filter(m => Number(m.tool_id) === Number(toolId)).sort((a, b) => String(b.effective_date).localeCompare(String(a.effective_date)) || Number(b.movement_id) - Number(a.movement_id))[0] || null;
+  }
+  function movementAsOf(doc, toolId, day) {
+    return doc.movements.filter(m => Number(m.tool_id) === Number(toolId) && String(m.effective_date) <= day).sort((a, b) => String(b.effective_date).localeCompare(String(a.effective_date)) || Number(b.movement_id) - Number(a.movement_id))[0] || null;
+  }
+  function currentLocationId(doc, toolId) {
+    const event = latestMovement(doc, toolId);
+    if (!event || event.movement_type === 'baja') return null;
+    return idValue(event.to_location_id);
+  }
+  function stockBalance(doc, toolId, locationId, asOf = '') {
+    let balance = 0;
+    for (const m of doc.movements) {
+      if (Number(m.tool_id) !== Number(toolId) || (asOf && String(m.effective_date) > asOf)) continue;
+      if (idValue(m.to_location_id) === Number(locationId)) balance += number(m.quantity, 0);
+      if (idValue(m.from_location_id) === Number(locationId)) balance -= number(m.quantity, 0);
+    }
+    return Math.round(balance * 10000) / 10000;
+  }
+  function addMovement(doc, toolId, type, day, from, to, qty = 1, notes = '', responsible = '', due = '') {
+    doc.movements.push({
+      movement_id: highestId(doc.movements, 'movement_id'), tool_id: Number(toolId),
+      effective_date: day, movement_type: type,
+      from_location_id: from === null || from === '' ? null : Number(from),
+      to_location_id: to === null || to === '' ? null : Number(to),
+      quantity: number(qty, 1), responsible: clean(responsible, 120), due_date: clean(due, 10),
+      notes: clean(notes, 1500), created_at: isoNow(),
+    });
+  }
+  function movementName(doc, id) { return doc.locations.find(l => Number(l.location_id) === Number(id))?.name || ''; }
+  function getState(doc, workbookPath) {
+    const locations = [...doc.locations].sort((a, b) => Number(yes(b.active)) - Number(yes(a.active)) || String(a.kind).localeCompare(String(b.kind)) || String(a.name).localeCompare(String(b.name), 'es'))
+      .map(l => ({ id: Number(l.location_id), name: l.name, kind: l.kind, active: yes(l.active), notes: l.notes || '' }));
+    const attachmentsByTool = new Map();
+    for (const a of doc.attachments) {
+      const key = String(a.tool_id);
+      if (!attachmentsByTool.has(key)) attachmentsByTool.set(key, []);
+      attachmentsByTool.get(key).push(a);
+    }
+    const tools = [...doc.tools].sort((a, b) => Number(yes(b.active)) - Number(yes(a.active)) || String(a.tracking_type).localeCompare(String(b.tracking_type)) || String(a.name).localeCompare(String(b.name), 'es') || String(a.code || '').localeCompare(String(b.code || ''), 'es'))
+      .map(t => {
+        const id = Number(t.tool_id), isIndividual = t.tracking_type === 'individual';
+        const last = latestMovement(doc, id);
+        const currentId = isIndividual && last && last.movement_type !== 'baja' ? idValue(last.to_location_id) : null;
+        const loc = currentId === null ? null : doc.locations.find(l => Number(l.location_id) === currentId);
+        const stocks = {};
+        if (!isIndividual) {
+          for (const locRow of doc.locations) {
+            const qty = stockBalance(doc, id, Number(locRow.location_id));
+            if (qty) stocks[String(locRow.location_id)] = qty;
+          }
+        }
+        const linked = attachmentsByTool.get(String(id)) || [];
+        const manual = linked.find(a => a.kind === 'manual');
+        const images = [1, 2, 3].map(slot => {
+          const row = linked.find(a => a.kind === 'image' && Number(a.slot) === slot) || linked.find(a => a.kind === `image${slot}`);
+          return { slot, path: row?.dropbox_path || '', name: row?.name || '' };
+        });
+        const expiry = String(t.expiry_date || '');
+        const expired = yes(t.active) && expiry && expiry <= dateToday() && !yes(t.expiry_ignored);
+        const total = Math.round(Object.values(stocks).reduce((sum, n) => sum + Number(n), 0) * 10000) / 10000;
+        return {
+          id, code: t.code || '', tracking_type: t.tracking_type, name: t.name || '', category: t.category || '',
+          brand: t.brand || '', model: t.model || '', serial: t.serial || '', manufacture_date: t.manufacture_date || '',
+          purchase_date: t.purchase_date || '', attributes: safeJson(t.attributes_json || '{}', {}), notes: t.notes || '',
+          unit: t.unit || 'unidades', minimum_stock: number(t.minimum_stock, 0), active: yes(t.active),
+          deactivated_at: t.deactivated_at || '', deactivation_reason: t.deactivation_reason || '', source_file: t.source_file || '',
+          manual_path: manual?.dropbox_path || '', manual_name: manual?.name || '', images,
+          expiry_date: expiry, expiry_ignored: yes(t.expiry_ignored), expired: !!expired,
+          current_location_id: currentId, current_location_name: loc?.name || '', current_location_kind: loc?.kind || '',
+          responsible: isIndividual && last ? last.responsible || '' : '', due_date: isIndividual && last ? last.due_date || '' : '',
+          stock_by_location: stocks, total_stock: isIndividual ? 0 : total,
+          low_stock: !isIndividual && number(t.minimum_stock, 0) > 0 && total <= number(t.minimum_stock, 0),
+          latest_movement_date: last?.effective_date || '',
+        };
+      });
+    const movements = [...doc.movements].sort((a, b) => String(b.effective_date).localeCompare(String(a.effective_date)) || Number(b.movement_id) - Number(a.movement_id)).slice(0, 3000)
+      .map(m => {
+        const t = doc.tools.find(tool => Number(tool.tool_id) === Number(m.tool_id));
+        return {
+          id: Number(m.movement_id), tool_id: Number(m.tool_id), tool_code: t?.code || '', tool_name: t?.name || '',
+          tracking_type: t?.tracking_type || 'individual', movement_type: m.movement_type, date: m.effective_date,
+          from_location_id: idValue(m.from_location_id), to_location_id: idValue(m.to_location_id),
+          from_name: movementName(doc, m.from_location_id), to_name: movementName(doc, m.to_location_id),
+          quantity: number(m.quantity, 0), unit: t?.unit || 'ud.', responsible: m.responsible || '', due_date: m.due_date || '', notes: m.notes || '',
+        };
+      });
+    const activeIndividuals = tools.filter(t => t.active && t.tracking_type === 'individual');
+    const activeQuantities = tools.filter(t => t.active && t.tracking_type === 'cantidad');
+    let notes = safeJson(doc.control.import_notes || '[]', []);
+    if (!Array.isArray(notes)) notes = [];
+    return {
+      locations, tools, movements,
+      summary: {
+        individual_count: activeIndividuals.length,
+        quantity_total: Math.round(activeQuantities.reduce((sum, t) => sum + t.total_stock, 0) * 10000) / 10000,
+        unlocated_count: activeIndividuals.filter(t => !t.current_location_id).length,
+        worksite_individuals: activeIndividuals.filter(t => t.current_location_kind === 'obra').length,
+        active_locations: locations.filter(l => l.active).length,
+        low_stock_count: activeQuantities.filter(t => t.low_stock).length,
+        expired_count: tools.filter(t => t.expired).length,
+      },
+      import_notes: notes,
+      server: { version: '0.4.6', database_file: workbookPath.split('/').pop() || 'Modelo_inventario.xlsx' },
+    };
+  }
+
+  function emptyDoc() {
+    return {
+      control: {
+        formato: 'ObraStock-XLSX-DB', schema_version: '1.0',
+        ultima_modificacion_utc: isoNow(), revision: 'inicial', import_notes: '[]',
+      },
+      locations: [], tools: [], movements: [], attachments: [],
+    };
+  }
+  function rowsToObjects(sheet, headers) {
+    if (!sheet) throw new Error('El libro no contiene una de las hojas necesarias. Comprueba que sea la plantilla ObraStock.');
+    const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: '', blankrows: false });
+    const actual = (rows[0] || []).map(v => String(v ?? '').trim());
+    for (const header of headers) if (!actual.includes(header)) throw new Error(`La hoja «${sheet['!name'] || ''}» no incluye la columna «${header}». Usa la plantilla ObraStock.`);
+    const positions = Object.fromEntries(headers.map(h => [h, actual.indexOf(h)]));
+    return rows.slice(1).filter(row => row.some(v => v !== '' && v !== null && v !== undefined)).map(row => {
+      const out = {};
+      for (const key of headers) out[key] = row[positions[key]] ?? '';
+      return out;
+    });
+  }
+  function parseWorkbook(bytes) {
+    if (!XLSX) throw new Error('No se pudo cargar el lector de Excel incluido en la aplicación.');
+    let wb;
+    try { wb = XLSX.read(bytes, { type: 'array', cellDates: false }); }
+    catch (_) { throw new Error('Dropbox descargó un archivo, pero no parece ser una hoja Excel XLSX válida.'); }
+    const controlRows = rowsToObjects(wb.Sheets.Control, HEADERS.Control);
+    const control = Object.fromEntries(controlRows.map(r => [String(r.clave), String(r.valor ?? '')]));
+    if (control.formato && control.formato !== 'ObraStock-XLSX-DB') throw new Error('Este archivo Excel no está preparado para la base de datos de ObraStock.');
+    return {
+      control: { ...emptyDoc().control, ...control },
+      locations: rowsToObjects(wb.Sheets.Localizaciones, HEADERS.Localizaciones).map(r => ({
+        location_id: Number(r.location_id), name: String(r.name || ''), kind: String(r.kind || 'otro'),
+        active: yes(r.active), notes: String(r.notes || ''), created_at: String(r.created_at || ''),
+      })).filter(r => r.location_id > 0),
+      tools: rowsToObjects(wb.Sheets.Herramientas, HEADERS.Herramientas).map(r => ({
+        tool_id: Number(r.tool_id), code: String(r.code || ''), tracking_type: String(r.tracking_type || 'individual'),
+        name: String(r.name || ''), category: String(r.category || ''), brand: String(r.brand || ''), model: String(r.model || ''),
+        serial: String(r.serial || ''), manufacture_date: String(r.manufacture_date || ''), purchase_date: String(r.purchase_date || ''),
+        expiry_date: String(r.expiry_date || ''), expiry_ignored: yes(r.expiry_ignored), attributes_json: String(r.attributes_json || '{}'),
+        notes: String(r.notes || ''), unit: String(r.unit || 'unidades'), minimum_stock: number(r.minimum_stock, 0), active: yes(r.active),
+        deactivated_at: String(r.deactivated_at || ''), deactivation_reason: String(r.deactivation_reason || ''), source_file: String(r.source_file || ''),
+      })).filter(r => r.tool_id > 0),
+      movements: rowsToObjects(wb.Sheets.Movimientos, HEADERS.Movimientos).map(r => ({
+        movement_id: Number(r.movement_id), tool_id: Number(r.tool_id), effective_date: String(r.effective_date || ''),
+        movement_type: String(r.movement_type || ''), from_location_id: idValue(r.from_location_id), to_location_id: idValue(r.to_location_id),
+        quantity: number(r.quantity, 0), responsible: String(r.responsible || ''), due_date: String(r.due_date || ''),
+        notes: String(r.notes || ''), created_at: String(r.created_at || ''),
+      })).filter(r => r.movement_id > 0 && r.tool_id > 0),
+      attachments: rowsToObjects(wb.Sheets.Adjuntos, HEADERS.Adjuntos).map(r => ({
+        attachment_id: Number(r.attachment_id), tool_id: Number(r.tool_id), kind: String(r.kind || ''), slot: Number(r.slot || 0),
+        dropbox_path: String(r.dropbox_path || ''), name: String(r.name || ''), mime_type: String(r.mime_type || ''),
+        size_bytes: number(r.size_bytes, 0), created_at: String(r.created_at || ''),
+      })).filter(r => r.attachment_id > 0 && r.tool_id > 0 && r.dropbox_path),
+    };
+  }
+  function serializeWorkbook(doc) {
+    const control = { ...doc.control, formato: 'ObraStock-XLSX-DB', schema_version: '1.0', ultima_modificacion_utc: isoNow() };
+    const wb = XLSX.utils.book_new();
+    const add = (name, headers, objects) => {
+      const rows = [headers, ...objects.map(o => headers.map(h => o[h] ?? ''))];
+      const ws = XLSX.utils.aoa_to_sheet(rows);
+      if (name !== 'Control') {
+        ws['!autofilter'] = { ref: `A1:${XLSX.utils.encode_col(headers.length - 1)}${Math.max(1, rows.length)}` };
+        ws['!freeze'] = { xSplit: 0, ySplit: 1, topLeftCell: 'A2', activePane: 'bottomLeft', state: 'frozen' };
+      }
+      XLSX.utils.book_append_sheet(wb, ws, name);
+    };
+    add('Control', HEADERS.Control, Object.entries(control).map(([clave, valor]) => ({ clave, valor: typeof valor === 'string' ? valor : JSON.stringify(valor) })));
+    add('Localizaciones', HEADERS.Localizaciones, doc.locations);
+    add('Herramientas', HEADERS.Herramientas, doc.tools);
+    add('Movimientos', HEADERS.Movimientos, doc.movements);
+    add('Adjuntos', HEADERS.Adjuntos, doc.attachments);
+    return new Uint8Array(XLSX.write(wb, { bookType: 'xlsx', type: 'array', compression: true }));
+  }
+
+  function queryLocation(doc, data) {
+    const loc = ensureLocation(doc, data.location_id);
+    const day = validateDate(data.date || dateToday(), 'fecha de consulta');
+    const result = [];
+    for (const t of doc.tools) {
+      const toolId = Number(t.tool_id);
+      if (t.tracking_type === 'individual') {
+        const event = movementAsOf(doc, toolId, day);
+        if (!event || event.movement_type === 'baja' || idValue(event.to_location_id) !== Number(loc.location_id)) continue;
+        result.push({ id: toolId, code: t.code || '', name: t.name, category: t.category, brand: t.brand, model: t.model, serial: t.serial, tracking_type: 'individual', quantity: 1, unit: 'ud.', responsible: event.responsible || '', due_date: event.due_date || '' });
+      } else {
+        const qty = stockBalance(doc, toolId, Number(loc.location_id), day);
+        if (qty > 0) result.push({ id: toolId, code: '', name: t.name, category: t.category, brand: '', model: '', serial: '', tracking_type: 'cantidad', quantity: qty, unit: t.unit, responsible: '', due_date: '' });
+      }
+    }
+    return { location: loc.name, date: day, results: result };
+  }
+
+  function mutateDoc(doc, action, data = {}) {
+    if (action === 'state') return { result: getState(doc, prefs.workbookPath), changed: false };
+    if (action === 'query_location') return { result: queryLocation(doc, data), changed: false };
+    if (action === 'backup') return { result: null, changed: false, backup: true };
+    if (action === 'ignore_expiry') {
+      const tool = ensureTool(doc, data.tool_id);
+      if (!tool.expiry_date) throw new Error('Esta ficha no tiene fecha de caducidad.');
+      tool.expiry_ignored = true;
+      return { result: { ok:true }, changed:true };
+    }
+    if (action === 'remove_attachment') {
+      const tool = ensureTool(doc, data.tool_id);
+      const kind = data.kind === 'image' ? 'image1' : clean(data.kind, 20);
+      if (!['manual', 'image1', 'image2', 'image3'].includes(kind)) throw new Error('Tipo de archivo desconocido.');
+      const old = doc.attachments.find(a => Number(a.tool_id) === Number(tool.tool_id) && (kind === 'manual' ? a.kind === 'manual' : a.kind === 'image' && Number(a.slot) === Number(kind.slice(-1))));
+      doc.attachments = doc.attachments.filter(a => a !== old);
+      return { result: { ok: true, removed_path: old?.dropbox_path || '' }, changed: !!old };
+    }
+    if (action === 'add_location') {
+      const name = clean(data.name, 140), kind = clean(data.kind, 20);
+      if (!name) throw new Error('Escribe el nombre de la localización.');
+      if (!['almacen', 'taller', 'obra', 'otro'].includes(kind)) throw new Error('Elige un tipo de localización válido.');
+      if (doc.locations.some(l => sameName(l.name, name))) throw new Error('Ya existe una localización con ese nombre.');
+      const id = highestId(doc.locations, 'location_id');
+      doc.locations.push({ location_id: id, name, kind, active: true, notes: clean(data.notes, 1000), created_at: isoNow() });
+      return { result: { id }, changed: true };
+    }
+    if (action === 'update_location') {
+      const loc = ensureLocation(doc, data.id), name = clean(data.name, 140), kind = clean(data.kind, 20);
+      if (!name) throw new Error('Escribe el nombre de la localización.');
+      if (!['almacen', 'taller', 'obra', 'otro'].includes(kind)) throw new Error('Elige un tipo de localización válido.');
+      if (doc.locations.some(l => Number(l.location_id) !== Number(loc.location_id) && sameName(l.name, name))) throw new Error('Ya existe una localización con ese nombre.');
+      Object.assign(loc, { name, kind, notes: clean(data.notes, 1000) });
+      return { result: { ok: true }, changed: true };
+    }
+    if (action === 'set_location_active') {
+      const loc = ensureLocation(doc, data.id), active = yes(data.active);
+      if (!active) {
+        for (const t of doc.tools.filter(t => t.tracking_type === 'individual' && yes(t.active))) {
+          if (currentLocationId(doc, t.tool_id) === Number(loc.location_id)) throw new Error('Antes de desactivar esta localización, traslada las herramientas que aún tiene asignadas.');
+        }
+        for (const t of doc.tools.filter(t => t.tracking_type === 'cantidad' && yes(t.active))) {
+          if (stockBalance(doc, t.tool_id, loc.location_id) > 0) throw new Error('Antes de desactivar esta localización, mueve las cantidades que aún tiene.');
+        }
+      }
+      loc.active = active;
+      return { result: { ok: true }, changed: true };
+    }
+    if (action === 'add_tool') {
+      const tracking = clean(data.tracking_type, 20);
+      if (!['individual', 'cantidad'].includes(tracking)) throw new Error('Elige seguimiento individual o por cantidades.');
+      const name = clean(data.name, 160), category = clean(data.category, 120) || name;
+      if (!name) throw new Error('Escribe el nombre o tipo de herramienta.');
+      const code = tracking === 'individual' ? clean(data.code, 60) : '';
+      if (tracking === 'individual' && !code) throw new Error('La herramienta individual necesita su código interno.');
+      if (code && doc.tools.some(t => sameName(t.code, code))) throw new Error(`Ya existe una herramienta con el código ${code}.`);
+      const minimum = tracking === 'cantidad' ? Math.max(0, number(data.minimum_stock, 0)) : 0;
+      const id = highestId(doc.tools, 'tool_id');
+      const expiry = tracking === 'individual' ? optionalDate(data.expiry_date, 'fecha de caducidad') : '';
+      doc.tools.push({
+        tool_id: id, code, tracking_type: tracking, name, category,
+        brand: clean(data.brand, 120), model: clean(data.model, 120), serial: clean(data.serial, 120),
+        manufacture_date: clean(data.manufacture_date, 30), purchase_date: clean(data.purchase_date, 30),
+        expiry_date: expiry, expiry_ignored: false, attributes_json: JSON.stringify(parseAttributes(data.attributes)),
+        notes: clean(data.notes, 2000), unit: clean(data.unit, 40) || 'unidades', minimum_stock: minimum,
+        active: true, deactivated_at: '', deactivation_reason: '', source_file: '',
+      });
+      const locationId = data.initial_location_id;
+      if (tracking === 'individual' && locationId !== null && locationId !== undefined && locationId !== '') {
+        const loc = ensureLocation(doc, locationId, true);
+        const day = validateDate(data.initial_date || dateToday(), 'fecha de alta');
+        addMovement(doc, id, 'alta', day, null, Number(loc.location_id), 1, clean(data.initial_notes, 1000), clean(data.responsible, 120), optionalDate(data.due_date));
+      } else if (tracking === 'cantidad') {
+        const qty = number(data.initial_quantity, 0);
+        if (qty < 0) throw new Error('La cantidad inicial no puede ser negativa.');
+        if (qty > 0) {
+          if (locationId === null || locationId === undefined || locationId === '') throw new Error('Indica dónde se encuentra la cantidad inicial.');
+          const loc = ensureLocation(doc, locationId, true);
+          const day = validateDate(data.initial_date || dateToday(), 'fecha de entrada');
+          addMovement(doc, id, 'entrada', day, null, Number(loc.location_id), qty, clean(data.initial_notes, 1000));
+        }
+      }
+      return { result: { id }, changed: true };
+    }
+    if (action === 'update_tool') {
+      const tool = ensureTool(doc, data.id);
+      const name = clean(data.name, 160);
+      if (!name) throw new Error('Escribe el nombre o tipo de herramienta.');
+      const tracking = tool.tracking_type;
+      const code = tracking === 'individual' ? clean(data.code, 60) : '';
+      if (tracking === 'individual' && !code) throw new Error('La herramienta individual necesita su código interno.');
+      if (code && doc.tools.some(t => Number(t.tool_id) !== Number(tool.tool_id) && sameName(t.code, code))) throw new Error(`Ya existe otra herramienta con el código ${code}.`);
+      const expiry = tracking === 'individual' ? optionalDate(data.expiry_date, 'fecha de caducidad') : String(tool.expiry_date || '');
+      tool.code = code; tool.name = name; tool.category = clean(data.category, 120) || name;
+      tool.brand = clean(data.brand, 120); tool.model = clean(data.model, 120); tool.serial = clean(data.serial, 120);
+      tool.manufacture_date = clean(data.manufacture_date, 30); tool.purchase_date = clean(data.purchase_date, 30);
+      tool.attributes_json = JSON.stringify(parseAttributes(data.attributes)); tool.notes = clean(data.notes, 2000);
+      tool.unit = clean(data.unit, 40) || 'unidades';
+      tool.minimum_stock = tracking === 'cantidad' ? Math.max(0, number(data.minimum_stock, number(tool.minimum_stock, 0))) : 0;
+      tool.expiry_date = expiry;
+      if (tracking === 'individual' && Object.hasOwn(data, 'expiry_ignored')) tool.expiry_ignored = yes(data.expiry_ignored);
+      return { result: { ok: true }, changed: true };
+    }
+    if (action === 'move_tool') {
+      const tool = ensureTool(doc, data.tool_id);
+      if (tool.tracking_type !== 'individual') throw new Error('Esta referencia se controla por cantidades; usa el formulario de movimientos de stock.');
+      if (!yes(tool.active)) throw new Error('La herramienta está inactiva y no se puede asignar. Reactívala primero.');
+      const dest = ensureLocation(doc, data.to_location_id, true);
+      const day = validateDate(data.date || dateToday(), 'fecha del traslado');
+      const event = movementAsOf(doc, tool.tool_id, day);
+      const source = event && event.movement_type !== 'baja' ? idValue(event.to_location_id) : null;
+      if (source === Number(dest.location_id)) throw new Error('La herramienta ya aparece en esa localización en la fecha indicada.');
+      addMovement(doc, tool.tool_id, source === null ? 'alta' : 'traslado', day, source, Number(dest.location_id), 1, clean(data.notes, 1500), clean(data.responsible, 120), optionalDate(data.due_date));
+      return { result: { ok: true }, changed: true };
+    }
+    if (action === 'move_quantity') {
+      const tool = ensureTool(doc, data.tool_id);
+      if (tool.tracking_type !== 'cantidad') throw new Error('Esta herramienta se controla individualmente.');
+      if (!yes(tool.active)) throw new Error('El artículo está inactivo.');
+      const mode = clean(data.mode, 20);
+      if (!['transfer', 'entry', 'out'].includes(mode)) throw new Error('Elige entrada, salida o traslado.');
+      const qty = number(data.quantity, 0);
+      if (qty <= 0) throw new Error('La cantidad debe ser mayor que cero.');
+      const day = validateDate(data.date || dateToday(), 'fecha del movimiento');
+      const last = latestMovement(doc, tool.tool_id);
+      if (last && day < last.effective_date) throw new Error('Para evitar saldos incorrectos, registra los movimientos de cantidades en orden cronológico.');
+      const note = clean(data.notes, 1500);
+      if (mode === 'entry') {
+        const dest = ensureLocation(doc, data.to_location_id, true);
+        addMovement(doc, tool.tool_id, 'entrada', day, null, Number(dest.location_id), qty, note);
+      } else if (mode === 'out') {
+        const source = ensureLocation(doc, data.from_location_id, true), available = stockBalance(doc, tool.tool_id, source.location_id);
+        if (qty > available + 1e-8) throw new Error(`En ${source.name} solo constan ${formatNumber(available)} ${tool.unit}.`);
+        addMovement(doc, tool.tool_id, 'salida', day, Number(source.location_id), null, qty, note);
+      } else {
+        const source = ensureLocation(doc, data.from_location_id, true), dest = ensureLocation(doc, data.to_location_id, true);
+        if (Number(source.location_id) === Number(dest.location_id)) throw new Error('El origen y el destino no pueden ser la misma localización.');
+        const available = stockBalance(doc, tool.tool_id, source.location_id);
+        if (qty > available + 1e-8) throw new Error(`En ${source.name} solo constan ${formatNumber(available)} ${tool.unit}.`);
+        addMovement(doc, tool.tool_id, 'traslado', day, Number(source.location_id), Number(dest.location_id), qty, note);
+      }
+      return { result: { ok: true }, changed: true };
+    }
+    if (action === 'deactivate_tool') {
+      const tool = ensureTool(doc, data.tool_id);
+      if (!yes(tool.active)) throw new Error('La herramienta ya está inactiva.');
+      if (tool.tracking_type !== 'individual') throw new Error('En esta versión, la baja automática está disponible para herramientas individuales. Para el stock, registra una salida.');
+      const day = validateDate(data.date || dateToday(), 'fecha de baja'), reason = clean(data.reason, 300);
+      if (!reason) throw new Error('Indica el motivo de la baja (por ejemplo, robo o irreparable).');
+      const last = latestMovement(doc, tool.tool_id);
+      if (last && day < last.effective_date) throw new Error('La fecha de baja no puede ser anterior al último movimiento registrado.');
+      const source = currentLocationId(doc, tool.tool_id);
+      addMovement(doc, tool.tool_id, 'baja', day, source, null, 1, reason);
+      tool.active = false; tool.deactivated_at = day; tool.deactivation_reason = reason;
+      return { result: { ok: true }, changed: true };
+    }
+    if (action === 'reactivate_tool') {
+      const tool = ensureTool(doc, data.tool_id);
+      if (yes(tool.active)) throw new Error('La herramienta ya está activa.');
+      if (tool.tracking_type !== 'individual') throw new Error('Este artículo de stock no se puede reactivar desde aquí.');
+      const day = validateDate(data.date || dateToday(), 'fecha de reactivación');
+      let dest = null;
+      if (data.to_location_id !== null && data.to_location_id !== undefined && data.to_location_id !== '') dest = ensureLocation(doc, data.to_location_id, true);
+      const last = latestMovement(doc, tool.tool_id);
+      if (last && day < last.effective_date) throw new Error('La fecha de reactivación no puede ser anterior a la fecha de baja.');
+      tool.active = true; tool.deactivated_at = ''; tool.deactivation_reason = '';
+      if (dest) addMovement(doc, tool.tool_id, 'alta', day, null, Number(dest.location_id), 1, clean(data.notes, 1000));
+      return { result: { ok: true }, changed: true };
+    }
+    throw new Error(`No se reconoce la operación «${clean(action, 60)}».`);
+  }
+  function formatNumber(value) { const s = Number(value || 0).toFixed(4).replace(/0+$/, '').replace(/\.$/, ''); return s || '0'; }
+
+  let documentData = null;
+  let workbookRev = '';
+  let workbookBytes = null;
+  let accountInfo = getAuth()?.account || null;
+  let syncBusy = false;
+  const tempLinks = new Map();
+
+  async function ensureConnected() {
+    if (!getAuth()?.access_token) throw new Error('Dropbox no está conectado en este dispositivo. Ve a Configuración y pulsa «Conectar con Dropbox».');
+  }
+  async function loadWorkbook() {
+    await ensureConnected();
+    if (syncBusy) throw new Error('La sincronización ya está en curso. Espera unos segundos.');
+    syncBusy = true;
+    try {
+      const meta = await getMetadata(prefs.workbookPath);
+      const file = await downloadFile(prefs.workbookPath);
+      workbookRev = meta.rev || file.meta.rev || '';
+      workbookBytes = file.bytes;
+      documentData = parseWorkbook(workbookBytes);
+      accountInfo = getAuth()?.account || accountInfo;
+      return getState(documentData, prefs.workbookPath);
+    } finally { syncBusy = false; }
+  }
+  async function syncIfChanged() {
+    await ensureConnected();
+    if (!documentData) return loadWorkbook();
+    const meta = await getMetadata(prefs.workbookPath);
+    if (meta.rev && meta.rev !== workbookRev) return loadWorkbook();
+    return getState(documentData, prefs.workbookPath);
+  }
+  async function ensureBackupFolder() { await ensureFolderTree(prefs.backupPath); }
+  async function keepBackupRetention() {
+    if (!prefs.retention) return;
+    const entries = await listFolder(prefs.backupPath).catch(() => []);
+    const folders = entries.filter(e => e['.tag'] === 'folder' && /^(backup|manual)_/.test(e.name)).sort((a, b) => String(b.server_modified || b.name).localeCompare(String(a.server_modified || a.name)));
+    for (const item of folders.slice(prefs.retention)) {
+      try { await deleteFile(item.path_lower || item.path_display); } catch (_) {}
+    }
+  }
+  async function backupDueName(manual = false) {
+    const now = new Date();
+    const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+    if (manual) return `manual_${stamp}_${randomString(5)}`;
+    if (prefs.backupPolicy === 'daily') return `backup_${now.toISOString().slice(0, 10)}`;
+    if (prefs.backupPolicy === 'weekly') {
+      const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+      const day = (d.getUTCDay() + 6) % 7;
+      d.setUTCDate(d.getUTCDate() - day + 3);
+      const first = new Date(Date.UTC(d.getUTCFullYear(), 0, 4));
+      const week = 1 + Math.round(((d - first) / 86400000 - 3 + ((first.getUTCDay() + 6) % 7)) / 7);
+      return `backup_${d.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
+    }
+    return `backup_${stamp}_${randomString(5)}`;
+  }
+  async function createBackup(manual = true) {
+    if (!documentData || !workbookBytes) await loadWorkbook();
+    const folderName = await backupDueName(manual);
+    const folderPath = normalizeDropboxPath(`${prefs.backupPath}/${folderName}`);
+    const completionPath = `${folderPath}/backup_complete.txt`;
+    if (!manual && (prefs.backupPolicy === 'daily' || prefs.backupPolicy === 'weekly')) {
+      try { await getMetadata(completionPath); return { ok: true, folder: prefs.backupPath, name: folderName, skipped: true }; }
+      catch (error) {
+        if (!/No encuentro ese archivo|path\/not_found/i.test(error.message)) throw error;
+        try { await deleteFile(folderPath); }
+        catch (removeError) { if (!/No encuentro ese archivo|path\/not_found/i.test(removeError.message)) throw removeError; }
+      }
+    }
+    await ensureBackupFolder();
+    await createFolder(folderPath);
+    const workbookName = (prefs.workbookPath.split('/').pop() || 'Modelo_inventario.xlsx');
+    await uploadFile(`${folderPath}/${workbookName}`, workbookBytes, 'add');
+    const attachmentsFolder = `${folderPath}/Adjuntos`;
+    if (documentData.attachments.length) {
+      await createFolder(attachmentsFolder);
+      for (const item of documentData.attachments) {
+        const from = normalizeDropboxPath(item.dropbox_path);
+        const filename = from.split('/').pop();
+        if (!filename) continue;
+        try { await copyFile(from, `${attachmentsFolder}/${filename}`); }
+        catch (error) { throw new Error(`La copia del libro se creó, pero no se pudo respaldar ${item.name || filename}: ${error.message}`); }
+      }
+    }
+    const marker = new TextEncoder().encode(`ObraStock backup complete\n${new Date().toISOString()}\n`);
+    await uploadFile(completionPath, marker, 'add');
+    await keepBackupRetention();
+    return { ok: true, folder: prefs.backupPath, name: folderName };
+  }
+  async function saveDocument(nextDoc) {
+    if (!documentData || !workbookRev) throw new Error('Sincroniza el libro antes de guardar cambios.');
+    const latest = await getMetadata(prefs.workbookPath);
+    if (latest.rev !== workbookRev) {
+      await loadWorkbook();
+      throw new Error('El libro cambió desde la última lectura. Ya descargué la versión nueva; revisa el cambio e inténtalo otra vez. No se sobrescribió ningún dato.');
+    }
+    if (prefs.backupPolicy === 'before_each' || prefs.backupPolicy === 'daily' || prefs.backupPolicy === 'weekly') {
+      await createBackup(false);
+    }
+    nextDoc.control.ultima_modificacion_utc = isoNow();
+    const bytes = serializeWorkbook(nextDoc);
+    const result = await uploadFile(prefs.workbookPath, bytes, 'update', workbookRev);
+    documentData = nextDoc;
+    workbookRev = result.rev || '';
+    workbookBytes = bytes;
+  }
+  async function runAction(action, data = {}) {
+    if (action === 'backup') {
+      await syncIfChanged();
+      return createBackup(true);
+    }
+    await syncIfChanged();
+    const working = JSON.parse(JSON.stringify(documentData));
+    const result = mutateDoc(working, action, data);
+    if (result.changed) {
+      const removePath = result.result?.removed_path || '';
+      await saveDocument(working);
+      if (removePath) { try { await deleteFile(removePath); } catch (_) {} }
+    }
+    return result.result;
+  }
+  async function createWorkbook() {
+    await ensureConnected();
+    try { await getMetadata(prefs.workbookPath); throw new Error('Ya existe un archivo en esa ruta. No lo he sobrescrito.'); }
+    catch (error) { if (!/not_found|No encuentro ese archivo|path\/not_found/i.test(error.message)) throw error; }
+    const parent = prefs.workbookPath.slice(0, prefs.workbookPath.lastIndexOf('/'));
+    if (parent) await ensureFolderTree(parent);
+    const empty = emptyDoc();
+    const bytes = serializeWorkbook(empty);
+    const result = await uploadFile(prefs.workbookPath, bytes, 'add');
+    documentData = empty; workbookRev = result.rev || ''; workbookBytes = bytes;
+    return getState(documentData, prefs.workbookPath);
+  }
+  async function uploadAttachment(toolId, kind, file) {
+    await syncIfChanged();
+    const tool = ensureTool(documentData, toolId);
+    const normalizedKind = kind === 'image' ? 'image1' : String(kind);
+    const isManual = normalizedKind === 'manual';
+    if (!isManual && !['image1', 'image2', 'image3'].includes(normalizedKind)) throw new Error('Tipo de archivo desconocido.');
+    const suffix = String(file.name || '').split('.').pop().toLowerCase();
+    const allowed = isManual ? ['pdf'] : ['jpg', 'jpeg', 'png', 'webp'];
+    const limit = isManual ? 30 * 1024 * 1024 : 12 * 1024 * 1024;
+    if (!allowed.includes(suffix)) throw new Error(isManual ? 'El manual debe ser un archivo PDF.' : 'La imagen debe ser JPG, PNG o WEBP.');
+    if (!file.size || file.size > limit) throw new Error(`El archivo está vacío o supera el límite de ${isManual ? '30 MB' : '12 MB'}.`);
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (isManual && new TextDecoder().decode(bytes.slice(0, 5)) !== '%PDF-') throw new Error('El archivo seleccionado no parece un PDF válido.');
+    const validImage = (suffix === 'jpg' || suffix === 'jpeg') ? bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
+      : suffix === 'png' ? bytes.slice(0, 8).join(',') === '137,80,78,71,13,10,26,10'
+      : suffix === 'webp' ? new TextDecoder().decode(bytes.slice(0, 4)) === 'RIFF' && new TextDecoder().decode(bytes.slice(8, 12)) === 'WEBP' : false;
+    if (!isManual && !validImage) throw new Error('El archivo seleccionado no parece una imagen JPG, PNG o WEBP válida.');
+    const safeCode = clean(tool.code || `articulo_${tool.tool_id}`, 60).replace(/[^A-Za-z0-9_.-]+/g, '_').replace(/^\.+|\.+$/g, '') || `articulo_${tool.tool_id}`;
+    const cleanName = String(file.name || 'archivo').split(/[\\/]/).pop().replace(/[^A-Za-z0-9_.() -]+/g, '_').slice(-120) || 'archivo';
+    const objectName = `${safeCode}_${randomString(8)}_${cleanName}`;
+    const remotePath = normalizeDropboxPath(`${prefs.attachmentsPath}/${objectName}`);
+    await ensureFolderTree(prefs.attachmentsPath);
+    await uploadFile(remotePath, bytes, 'add');
+    const previous = documentData.attachments.find(a => Number(a.tool_id) === Number(tool.tool_id) && (isManual ? a.kind === 'manual' : a.kind === 'image' && Number(a.slot) === Number(normalizedKind.slice(-1))));
+    const working = JSON.parse(JSON.stringify(documentData));
+    if (previous) working.attachments = working.attachments.filter(a => Number(a.attachment_id) !== Number(previous.attachment_id));
+    working.attachments.push({
+      attachment_id: highestId(working.attachments, 'attachment_id'), tool_id: Number(tool.tool_id),
+      kind: isManual ? 'manual' : 'image', slot: isManual ? 0 : Number(normalizedKind.slice(-1)),
+      dropbox_path: remotePath, name: file.name, mime_type: file.type || (isManual ? 'application/pdf' : `image/${suffix === 'jpg' ? 'jpeg' : suffix}`),
+      size_bytes: file.size, created_at: isoNow(),
+    });
+    await saveDocument(working);
+    if (previous?.dropbox_path && previous.dropbox_path !== remotePath) { try { await deleteFile(previous.dropbox_path); } catch (_) {} }
+    return { ok: true, kind: normalizedKind, name: file.name, path: remotePath };
+  }
+  async function getFileLink(path) {
+    const cached = tempLinks.get(path);
+    if (cached && cached.expiresAt > Date.now() + 5 * 60_000) return cached.link;
+    const link = await temporaryLink(path);
+    tempLinks.set(path, { link, expiresAt: Date.now() + 3.5 * 60 * 60_000 });
+    return link;
+  }
+  async function initialize() {
+    await handleOAuthReturn();
+    if (getAuth()?.access_token) {
+      try { accountInfo = await rpc('/users/get_current_account', null); const a = getAuth(); a.account = accountInfo; setAuth(a); }
+      catch (_) { accountInfo = getAuth()?.account || null; }
+    }
+    return { connected: !!getAuth()?.access_token, account: accountInfo };
+  }
+
+  window.ObraStore = {
+    getPrefs, savePrefs, getAuth, clearAuth, accountLabel, initialize, startOAuth,
+    disconnect: revokeToken, loadWorkbook, refresh: syncIfChanged, action: runAction,
+    createWorkbook, uploadAttachment, fileLink: getFileLink,
+    getState: () => documentData ? getState(documentData, prefs.workbookPath) : null,
+    isWorkbookLoaded: () => !!documentData,
+    createBackup: () => createBackup(true),
+    workbookPath: () => prefs.workbookPath,
+  };
+})();
