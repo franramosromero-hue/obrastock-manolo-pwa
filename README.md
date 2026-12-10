@@ -1,6 +1,8 @@
-# ObraStock PWA 0.4.6
+# ObraStock PWA 0.4.7
 
 Aplicación estática e instalable para inventario de herramientas. Cada instalación se ejecuta por separado en el iPad y el Mac; ambas se conectan directamente a Dropbox y comparten únicamente el libro XLSX y los adjuntos. No requiere mantener el Mac como servidor.
+
+La versión 0.4.7 mejora el manejo seguro de conflictos de Dropbox y añade una barra animada de progreso durante las copias. Consulta [`CHANGELOG.md`](CHANGELOG.md) para el detalle.
 
 - **Datos de la cuenta:** Dropbox, dentro de la carpeta privada de la aplicación. El código publicado no incluye datos, adjuntos, tokens ni App Key.
 - **Compatibilidad:** requiere HTTPS para OAuth y para instalar la PWA.

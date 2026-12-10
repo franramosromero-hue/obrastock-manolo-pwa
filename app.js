@@ -637,6 +637,9 @@ function openModal({ title, description = '', body = '', submitText = 'Guardar',
         const toastType = result && typeof result === 'object' && result.type ? result.type : 'success';
         toast(message, toastType);
       } catch (error) {
+        if (error.code === 'DROPBOX_WORKBOOK_REVISION_CONFLICT' && error.synced) {
+          try { await loadState({ silent:true }); } catch (_) {}
+        }
         const errorBox = $('#modalError', root);
         if (errorBox) { errorBox.textContent = error.message || 'No se pudo guardar.'; errorBox.classList.remove('hidden'); }
         button.disabled = false;
@@ -1064,6 +1067,13 @@ function showExpiryAlert() {
   });
 }
 
+function setBackupProgress(active) {
+  const indicator = $('#backupProgress');
+  if (!indicator) return;
+  indicator.hidden = !active;
+  indicator.setAttribute('aria-busy', active ? 'true' : 'false');
+}
+window.addEventListener('obrastock:backup-progress', event => setBackupProgress(!!event.detail?.active));
 function openBackup() {
   postAction('backup').then(result => toast(`Copia guardada en ${result.folder}/${result.name}`)).catch(error => toast(error.message, 'error'));
 }

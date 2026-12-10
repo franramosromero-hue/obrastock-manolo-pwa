@@ -55,7 +55,7 @@
           <div class="local-card-icon"><span class="status-dot"></span></div>
           <div><strong id="sidebarSyncTitle">Base compartida en Dropbox</strong><small id="sidebarSyncText">Cada dispositivo se conecta por separado</small></div>
         </div>
-        <div class="sidebar-version">Versión independiente · 0.4.6</div>
+        <div class="sidebar-version">Versión independiente · 0.4.7</div>
       </div>
     </aside>
 
@@ -69,6 +69,10 @@
         </div>
       </header>
 
+      <div id="backupProgress" class="backup-progress" hidden role="status" aria-live="polite" aria-atomic="true">
+        <span class="sr-only">Creando una copia de seguridad en Dropbox</span>
+        <div class="backup-progress-track" role="progressbar" aria-label="Copia de seguridad en curso" aria-valuetext="En curso"><span></span></div>
+      </div>
       <main id="pageRoot" class="page-root" tabindex="-1"><div class="loading-state"><span class="spinner"></span><span>Preparando ObraStock…</span></div></main>
       <footer class="app-footer"><span><span class="status-dot"></span> El libro y los adjuntos se sincronizan con Dropbox</span><span><a href="./source.html">Código y licencia · AGPL</a></span><span id="footerDb">Base compartida · Modelo_inventario.xlsx</span></footer>
     </div>

@@ -61,6 +61,12 @@ button{color:inherit}
 .status-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--teal);box-shadow:0 0 0 4px rgba(86,214,189,.10);flex:none}
 .topbar-divider{color:#52616c}
 .topbar-actions{display:flex;align-items:center;gap:10px}
+.backup-progress{height:8px;width:100%;flex:none;overflow:hidden;background:rgba(86,214,189,.045);position:sticky;top:68px;z-index:3}
+.backup-progress[hidden]{display:none!important}
+.backup-progress-track{height:3px;width:100%;position:relative;overflow:hidden;background:rgba(86,214,189,.16)}
+.backup-progress-track span{position:absolute;top:0;bottom:0;left:0;width:32%;background:linear-gradient(90deg,transparent,var(--teal),#c5fff3,var(--teal),transparent);animation:backupSweep 1.45s cubic-bezier(.45,.05,.55,.95) infinite}
+@keyframes backupSweep{from{transform:translateX(-115%)}to{transform:translateX(430%)}}
+.sr-only{position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .mobile-brand{display:none;align-items:center;gap:8px;font-weight:850;letter-spacing:.12em;font-size:12px;white-space:nowrap}
 .page-root{width:min(1400px,100%);padding:31px 36px 38px;margin:0 auto;flex:1;outline:none}
 .app-footer{border-top:1px solid var(--line-soft);padding:13px 36px 17px;color:#738390;display:flex;align-items:center;justify-content:space-between;font-size:10px}
@@ -260,6 +266,7 @@ select option{background:#17222c;color:#edf3f7}
   .nav-count{display:none}
   .main-column{min-height:100vh;padding-bottom:67px}
   .topbar{height:58px;padding:0 16px}
+  .backup-progress{top:58px}
   .mobile-brand{display:flex}
   .topbar-status{font-size:10px;margin-left:auto}
   .topbar-status .topbar-divider,.topbar-status #dbFileName{display:none}
@@ -296,7 +303,7 @@ select option{background:#17222c;color:#edf3f7}
   .modal-footer{padding-left:15px;padding-right:15px}
   .topbar-status span:nth-child(2){display:none}
 }
-@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}.backup-progress-track span{animation:none!important;transform:none!important;width:100%;background:var(--teal)}}
 
 /* Archivos locales adjuntos a cada ficha */
 .form-field input[type="file"]{padding:6px 8px;min-height:38px;color:#aebdc6;background:#101921}

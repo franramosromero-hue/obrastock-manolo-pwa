@@ -1,4 +1,4 @@
-# ObraStock PWA 0.4.6 · guía rápida
+# ObraStock PWA 0.4.7 · guía rápida
 
 ## Qué cambia
 
@@ -22,10 +22,12 @@ El libro ya está en la carpeta de aplicación de Dropbox que corresponde a `Obr
 ## Uso y sincronización
 
 - Al abrir, la app descarga el libro desde Dropbox. Cada cambio se sube al momento.
-- Antes de guardar se comprueba la revisión del archivo. Si Dropbox detecta que el libro cambió, la app no pisa la versión nueva: vuelve a descargarla y pide revisar/reintentar.
+- Antes de guardar se comprueba la revisión del libro. Si Dropbox la cambia justo durante la escritura, ObraStock sincroniza y solo reintenta automáticamente cuando puede conservar los cambios remotos sin pisar ediciones simultáneas en los mismos campos. Si la ficha también cambió, detiene el guardado y pide volver a abrirla para revisar los datos actuales.
+- Al guardar una imagen o un PDF, si cambia el libro durante la escritura, ObraStock sincroniza e intenta vincularlo una vez solo si ese hueco de adjunto sigue intacto. Si otra edición cambió el mismo hueco, no la sustituye.
+- La barra verde animada de la cabecera indica que hay una copia de seguridad manual o automática en curso; no representa un porcentaje.
 - No editéis el Excel con Numbers o Excel mientras la aplicación lo está usando. Cerrad o sincronizad un dispositivo antes de pasar al otro.
 - Se necesita Internet para consultar o guardar la base compartida. La app puede recordar su interfaz sin conexión, pero no promete edición offline ni sincronización aplazada.
-- Los adjuntos se suben a Dropbox con un nombre único y quedan referenciados en la hoja `Adjuntos`.
+- Los adjuntos se suben a Dropbox con un nombre único y quedan referenciados en la hoja `Adjuntos`. Si el guardado del libro se rechaza, la app limpia el archivo sin vincular cuando puede confirmar que no se guardó.
 
 ## Configuración por dispositivo
 

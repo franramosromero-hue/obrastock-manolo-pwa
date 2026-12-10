@@ -186,14 +186,35 @@
     return updated.access_token;
   }
 
-  function dropboxError(payload, status) {
-    const summary = payload?.error_summary || payload?.error?.error_summary || payload?.error?.['.tag'] || payload?.error_description || payload?.error || '';
+  function dropboxErrorSummary(payload) {
+    const value = payload?.error_summary || payload?.error?.error_summary || payload?.error?.['.tag'] || payload?.error_description || payload?.error || '';
+    if (typeof value === 'string') return value;
+    try { return JSON.stringify(value); } catch (_) { return String(value); }
+  }
+  function dropboxError(payload, status, context = {}) {
+    const summary = dropboxErrorSummary(payload);
+    const path = context.path ? `«${context.path}»` : 'la ruta solicitada';
     if (status === 401) return 'Dropbox ha rechazado la sesión. Vuelve a conectar esta instalación.';
-    if (status === 409 && String(summary).includes('conflict')) return 'Dropbox detectó un cambio o conflicto en el archivo. Sincroniza de nuevo antes de guardar.';
     if (status === 409 && String(summary).includes('not_found')) return 'No encuentro ese archivo o carpeta en Dropbox. Comprueba la ruta configurada.';
     if (status === 409 && String(summary).includes('insufficient_space')) return 'No hay espacio suficiente en Dropbox para guardar el archivo.';
+    if (status === 409 && String(summary).includes('conflict')) {
+      if (context.operation === '/files/create_folder_v2') return `Dropbox no pudo crear la carpeta ${path}: hay otro elemento en conflicto con esa ruta.`;
+      if (context.operation === 'upload' && context.mode?.['.tag'] === 'update') return `Dropbox rechazó la actualización del archivo ${path} porque su revisión cambió. No se ha sobrescrito.`;
+      if (context.operation === 'upload' && context.mode?.['.tag'] === 'add') return `Dropbox ya contiene un elemento en ${path}. No se ha sobrescrito.`;
+      return `Dropbox notificó un conflicto en ${path}. Comprueba la ruta y sincroniza antes de volver a intentarlo.`;
+    }
     if (status === 403) return 'Dropbox no concedió los permisos necesarios. Revisa los permisos de la aplicación en Dropbox.';
     return summary ? `Dropbox: ${summary}` : `Dropbox devolvió un error (${status}).`;
+  }
+  function makeDropboxError(payload, status, context = {}) {
+    const error = new Error(dropboxError(payload, status, context));
+    error.status = status;
+    error.dropboxSummary = dropboxErrorSummary(payload);
+    error.dropboxPayload = payload;
+    error.operation = context.operation || '';
+    error.path = context.path || '';
+    error.mode = context.mode || null;
+    return error;
   }
   async function rpc(endpoint, body) {
     let token = await accessToken();
@@ -209,7 +230,7 @@
       response = await makeRequest(token);
     }
     const payload = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(dropboxError(payload, response.status));
+    if (!response.ok) throw makeDropboxError(payload, response.status, { operation:endpoint, path:body?.path || '' });
     return payload;
   }
   async function downloadFile(path) {
@@ -226,7 +247,7 @@
     }
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}));
-      throw new Error(dropboxError(payload, response.status));
+      throw makeDropboxError(payload, response.status, { operation:'download', path });
     }
     const meta = safeJson(response.headers.get('Dropbox-API-Result') || '{}', {});
     return { bytes: new Uint8Array(await response.arrayBuffer()), meta };
@@ -250,14 +271,22 @@
       response = await makeRequest(token);
     }
     const payload = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(dropboxError(payload, response.status));
+    if (!response.ok) throw makeDropboxError(payload, response.status, { operation:'upload', path, mode:writeMode });
     return payload;
   }
   async function getMetadata(path) { return rpc('/files/get_metadata', { path, include_media_info: false, include_deleted: false }); }
   async function createFolder(path) {
     try { return await rpc('/files/create_folder_v2', { path, autorename: false }); }
     catch (error) {
-      if (/conflict\/folder|already exists|path\/conflict/i.test(error.message)) return { ok: true, exists: true };
+      const summary = String(error.dropboxSummary || '');
+      const isFolderConflict = error.status === 409 && /path\/conflict\/folder(?:\/|$)/i.test(summary);
+      if (isFolderConflict) {
+        const existing = await getMetadata(path).catch(() => null);
+        if (existing?.['.tag'] === 'folder') return { ok: true, exists: true };
+        if (existing?.['.tag'] === 'file') {
+          throw new Error(`No se pudo crear la carpeta de Dropbox «${path}»: ya hay un archivo con ese nombre. Cambia la ruta en Configuración.`);
+        }
+      }
       throw error;
     }
   }
@@ -454,7 +483,7 @@
         expired_count: tools.filter(t => t.expired).length,
       },
       import_notes: notes,
-      server: { version: '0.4.6', database_file: workbookPath.split('/').pop() || 'Modelo_inventario.xlsx' },
+      server: { version: '0.4.7', database_file: workbookPath.split('/').pop() || 'Modelo_inventario.xlsx' },
     };
   }
 
@@ -780,7 +809,14 @@
     }
     return `backup_${stamp}_${randomString(5)}`;
   }
-  async function createBackup(manual = true) {
+  let backupQueue = Promise.resolve();
+  function announceBackupProgress(active, manual) {
+    try {
+      if (typeof window.dispatchEvent !== 'function' || typeof CustomEvent !== 'function') return;
+      window.dispatchEvent(new CustomEvent('obrastock:backup-progress', { detail: { active: !!active, manual: !!manual } }));
+    } catch (_) { /* La interfaz de progreso nunca debe impedir una copia. */ }
+  }
+  async function performBackup(manual = true) {
     if (!documentData || !workbookBytes) await loadWorkbook();
     const folderName = await backupDueName(manual);
     const folderPath = normalizeDropboxPath(`${prefs.backupPath}/${folderName}`);
@@ -813,22 +849,70 @@
     await keepBackupRetention();
     return { ok: true, folder: prefs.backupPath, name: folderName };
   }
-  async function saveDocument(nextDoc) {
-    if (!documentData || !workbookRev) throw new Error('Sincroniza el libro antes de guardar cambios.');
-    const latest = await getMetadata(prefs.workbookPath);
-    if (latest.rev !== workbookRev) {
-      await loadWorkbook();
-      throw new Error('El libro cambió desde la última lectura. Ya descargué la versión nueva; revisa el cambio e inténtalo otra vez. No se sobrescribió ningún dato.');
+  function createBackup(manual = true) {
+    const operation = backupQueue.catch(() => {}).then(async () => {
+      announceBackupProgress(true, manual);
+      try { return await performBackup(manual); }
+      finally { announceBackupProgress(false, manual); }
+    });
+    backupQueue = operation.catch(() => {});
+    return operation;
+  }
+  function workbookRevisionConflict(backupCompleted, synced = true) {
+    const message = synced
+      ? 'El libro cambió en Dropbox mientras se guardaba. He sincronizado la versión más reciente y no he sobrescrito ningún dato.'
+      : 'Dropbox rechazó el guardado porque el libro cambió, pero no pude sincronizarlo ahora. No se sobrescribió ningún dato; vuelve a sincronizar antes de reintentar.';
+    const error = new Error(message);
+    error.code = 'DROPBOX_WORKBOOK_REVISION_CONFLICT';
+    error.synced = !!synced;
+    error.backupCompleted = !!backupCompleted;
+    error.safeToDeleteAttachment = true;
+    return error;
+  }
+  async function saveDocument(nextDoc, options = {}) {
+    let backupCompleted = false;
+    let workbookUploadStarted = false;
+    try {
+      if (!documentData || !workbookRev) throw new Error('Sincroniza el libro antes de guardar cambios.');
+      const latest = await getMetadata(prefs.workbookPath);
+      if (latest.rev !== workbookRev) {
+        await loadWorkbook();
+        throw workbookRevisionConflict(false, true);
+      }
+      if (!options.skipBackup && (prefs.backupPolicy === 'before_each' || prefs.backupPolicy === 'daily' || prefs.backupPolicy === 'weekly')) {
+        await createBackup(false);
+        backupCompleted = true;
+      }
+      nextDoc.control.ultima_modificacion_utc = isoNow();
+      const bytes = serializeWorkbook(nextDoc);
+      workbookUploadStarted = true;
+      let result;
+      try { result = await uploadFile(prefs.workbookPath, bytes, 'update', workbookRev); }
+      catch (error) {
+        const isRevisionConflict = error.status === 409 && error.operation === 'upload' && error.mode?.['.tag'] === 'update' && String(error.dropboxSummary || '').includes('conflict');
+        if (isRevisionConflict) {
+          try { await loadWorkbook(); }
+          catch (_) { throw workbookRevisionConflict(backupCompleted, false); }
+          throw workbookRevisionConflict(backupCompleted, true);
+        }
+        if (error.status) error.safeToDeleteAttachment = true;
+        throw error;
+      }
+      documentData = nextDoc;
+      workbookRev = result.rev || '';
+      workbookBytes = bytes;
+    } catch (error) {
+      if (!workbookUploadStarted) error.safeToDeleteAttachment = true;
+      if (typeof error.backupCompleted === 'undefined') error.backupCompleted = backupCompleted;
+      throw error;
     }
-    if (prefs.backupPolicy === 'before_each' || prefs.backupPolicy === 'daily' || prefs.backupPolicy === 'weekly') {
-      await createBackup(false);
-    }
-    nextDoc.control.ultima_modificacion_utc = isoNow();
-    const bytes = serializeWorkbook(nextDoc);
-    const result = await uploadFile(prefs.workbookPath, bytes, 'update', workbookRev);
-    documentData = nextDoc;
-    workbookRev = result.rev || '';
-    workbookBytes = bytes;
+  }
+  const UPDATE_TOOL_FIELDS = ['code','name','category','brand','model','serial','manufacture_date','purchase_date','expiry_date','expiry_ignored','attributes_json','notes','unit','minimum_stock'];
+  function toolFieldsChanged(baseDoc, latestDoc, toolId) {
+    const base = baseDoc?.tools?.find(t => Number(t.tool_id) === Number(toolId));
+    const latest = latestDoc?.tools?.find(t => Number(t.tool_id) === Number(toolId));
+    if (!base || !latest) return true;
+    return UPDATE_TOOL_FIELDS.some(field => JSON.stringify(base[field] ?? null) !== JSON.stringify(latest[field] ?? null));
   }
   async function runAction(action, data = {}) {
     if (action === 'backup') {
@@ -836,11 +920,24 @@
       return createBackup(true);
     }
     await syncIfChanged();
-    const working = JSON.parse(JSON.stringify(documentData));
+    const baseDocument = documentData;
+    const working = JSON.parse(JSON.stringify(baseDocument));
     const result = mutateDoc(working, action, data);
     if (result.changed) {
       const removePath = result.result?.removed_path || '';
-      await saveDocument(working);
+      try { await saveDocument(working); }
+      catch (error) {
+        if (action !== 'update_tool' || error.code !== 'DROPBOX_WORKBOOK_REVISION_CONFLICT' || !error.synced || !documentData) throw error;
+        if (toolFieldsChanged(baseDocument, documentData, data.id)) {
+          const conflict = new Error('Dropbox sincronizó cambios recientes en esta misma ficha. No guardé el formulario para no pisarlos; cierra y vuelve a abrir la ficha, revisa los datos actuales y guarda de nuevo.');
+          conflict.code = 'DROPBOX_WORKBOOK_REVISION_CONFLICT';
+          conflict.synced = true;
+          throw conflict;
+        }
+        const retryDocument = JSON.parse(JSON.stringify(documentData));
+        mutateDoc(retryDocument, action, data);
+        await saveDocument(retryDocument, { skipBackup:error.backupCompleted === true });
+      }
       if (removePath) { try { await deleteFile(removePath); } catch (_) {} }
     }
     return result.result;
@@ -856,6 +953,22 @@
     const result = await uploadFile(prefs.workbookPath, bytes, 'add');
     documentData = empty; workbookRev = result.rev || ''; workbookBytes = bytes;
     return getState(documentData, prefs.workbookPath);
+  }
+  function attachmentForSlot(attachments, toolId, normalizedKind) {
+    const isManual = normalizedKind === 'manual';
+    return attachments.find(a => Number(a.tool_id) === Number(toolId) && (isManual ? a.kind === 'manual' : a.kind === 'image' && Number(a.slot) === Number(normalizedKind.slice(-1))));
+  }
+  function sameAttachmentRef(a, b) {
+    if (!a || !b) return a === b;
+    return Number(a.attachment_id) === Number(b.attachment_id)
+      && String(a.dropbox_path || '') === String(b.dropbox_path || '')
+      && String(a.kind || '') === String(b.kind || '')
+      && Number(a.slot || 0) === Number(b.slot || 0);
+  }
+  async function discardUnlinkedAttachment(path) {
+    const isLinked = (documentData?.attachments || []).some(a => String(a.dropbox_path || '') === String(path));
+    if (isLinked) return;
+    try { await deleteFile(path); } catch (_) {}
   }
   async function uploadAttachment(toolId, kind, file) {
     await syncIfChanged();
@@ -878,18 +991,44 @@
     const cleanName = String(file.name || 'archivo').split(/[\\/]/).pop().replace(/[^A-Za-z0-9_.() -]+/g, '_').slice(-120) || 'archivo';
     const objectName = `${safeCode}_${randomString(8)}_${cleanName}`;
     const remotePath = normalizeDropboxPath(`${prefs.attachmentsPath}/${objectName}`);
-    await ensureFolderTree(prefs.attachmentsPath);
-    await uploadFile(remotePath, bytes, 'add');
-    const previous = documentData.attachments.find(a => Number(a.tool_id) === Number(tool.tool_id) && (isManual ? a.kind === 'manual' : a.kind === 'image' && Number(a.slot) === Number(normalizedKind.slice(-1))));
-    const working = JSON.parse(JSON.stringify(documentData));
-    if (previous) working.attachments = working.attachments.filter(a => Number(a.attachment_id) !== Number(previous.attachment_id));
-    working.attachments.push({
-      attachment_id: highestId(working.attachments, 'attachment_id'), tool_id: Number(tool.tool_id),
+    const previous = attachmentForSlot(documentData.attachments, tool.tool_id, normalizedKind);
+    const createdAt = isoNow();
+    const makeEntry = baseDoc => ({
+      attachment_id: highestId(baseDoc.attachments, 'attachment_id'), tool_id: Number(tool.tool_id),
       kind: isManual ? 'manual' : 'image', slot: isManual ? 0 : Number(normalizedKind.slice(-1)),
       dropbox_path: remotePath, name: file.name, mime_type: file.type || (isManual ? 'application/pdf' : `image/${suffix === 'jpg' ? 'jpeg' : suffix}`),
-      size_bytes: file.size, created_at: isoNow(),
+      size_bytes: file.size, created_at: createdAt,
     });
-    await saveDocument(working);
+    const makeNextDoc = (baseDoc, oldEntry) => {
+      const next = JSON.parse(JSON.stringify(baseDoc));
+      if (oldEntry) next.attachments = next.attachments.filter(a => Number(a.attachment_id) !== Number(oldEntry.attachment_id));
+      next.attachments.push(makeEntry(baseDoc));
+      return next;
+    };
+    await ensureFolderTree(prefs.attachmentsPath);
+    await uploadFile(remotePath, bytes, 'add');
+    try {
+      await saveDocument(makeNextDoc(documentData, previous));
+    } catch (error) {
+      if (error.code !== 'DROPBOX_WORKBOOK_REVISION_CONFLICT' || !documentData) {
+        if (error.safeToDeleteAttachment) await discardUnlinkedAttachment(remotePath);
+        throw error;
+      }
+      const latestSlot = attachmentForSlot(documentData.attachments, tool.tool_id, normalizedKind);
+      if (!sameAttachmentRef(previous, latestSlot)) {
+        await discardUnlinkedAttachment(remotePath);
+        throw new Error('Dropbox cambió mientras se guardaba la imagen y otra edición ya modificó este adjunto. La imagen nueva no se vinculó; sincroniza y vuelve a intentarlo. No se sobrescribieron los cambios remotos.');
+      }
+      try {
+        await saveDocument(makeNextDoc(documentData, latestSlot), { skipBackup:error.backupCompleted === true });
+      } catch (retryError) {
+        if (retryError.safeToDeleteAttachment) await discardUnlinkedAttachment(remotePath);
+        if (retryError.code === 'DROPBOX_WORKBOOK_REVISION_CONFLICT') {
+          throw new Error('Dropbox volvió a cambiar durante el reintento. He sincronizado el libro, pero la imagen no se vinculó. Vuelve a intentarlo; no se sobrescribieron los cambios remotos.');
+        }
+        throw retryError;
+      }
+    }
     if (previous?.dropbox_path && previous.dropbox_path !== remotePath) { try { await deleteFile(previous.dropbox_path); } catch (_) {} }
     return { ok: true, kind: normalizedKind, name: file.name, path: remotePath };
   }
