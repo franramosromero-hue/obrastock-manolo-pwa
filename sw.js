@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
-const CACHE_NAME = 'obrastock-pwa-v0.4.9';
+const CACHE_NAME = 'obrastock-pwa-v0.4.10';
 const APP_ROOT = new URL('./', self.location.href);
 const APP_FILES = [
   './', './index.html', './style.css', './settings.css', './app.js', './storage.js', './manifest.webmanifest',
@@ -16,8 +16,12 @@ self.addEventListener('fetch', event => {
   const request = event.request;
   const url = new URL(request.url);
   if (request.method !== 'GET' || url.origin !== self.location.origin) return;
-  event.respondWith(fetch(request).then(response => {
-    if (response.ok && APP_FILES.includes(url.href)) caches.open(CACHE_NAME).then(cache => cache.put(request, response.clone()));
-    return response;
-  }).catch(async () => (await caches.match(request)) || Response.error()));
+  const networkResponse = fetch(request);
+  const cacheUpdate = networkResponse.then(response => {
+    if (!response.ok || !APP_FILES.includes(url.href)) return;
+    const responseCopy = response.clone();
+    return caches.open(CACHE_NAME).then(cache => cache.put(request, responseCopy));
+  }).catch(() => {});
+  event.waitUntil(cacheUpdate);
+  event.respondWith(networkResponse.catch(async () => (await caches.match(request)) || Response.error()));
 });

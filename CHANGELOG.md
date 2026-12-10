@@ -1,6 +1,12 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # Registro de cambios de ObraStock PWA
 
+## 0.4.10 · 9 de diciembre de 2026
+
+- Corregido el guardado de respuestas en el service worker: ahora se clonan antes de iniciar la escritura asíncrona en caché, evitando el error «Response body is already used».
+- Añadido el metadato estándar `mobile-web-app-capable` junto al de Apple para quitar el aviso de compatibilidad de Chrome.
+- Añadida una prueba sintética que reproduce una escritura de caché demorada y comprueba que la respuesta original llega intacta al navegador.
+
 ## 0.4.9 · 9 de diciembre de 2026
 
 - Las imágenes y los PDF adjuntos se muestran en una vista previa a pantalla completa superpuesta a la app; al cerrarla, se vuelve a la ficha o al formulario que estaba abierto.

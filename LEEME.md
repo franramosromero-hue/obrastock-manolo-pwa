@@ -1,4 +1,4 @@
-# ObraStock PWA 0.4.9 · guía rápida
+# ObraStock PWA 0.4.10 · guía rápida
 
 ## Qué cambia
 
