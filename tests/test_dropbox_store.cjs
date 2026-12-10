@@ -34,7 +34,8 @@ async function setupStore({ race = false, attachmentWriteRace = false, folderCon
   const backupFiles = new Set();
   const folderPaths = new Set();
   const filePaths = new Set();
-  const backupEvents = [];
+  const attachmentBytes = new Map();
+  const progressEvents = [];
   let attachmentWriteRaceTriggered = false;
   if (folderConflict) folderPaths.add('/Adjuntos');
   const dropboxFetch = async (url, options = {}) => {
@@ -51,6 +52,8 @@ async function setupStore({ race = false, attachmentWriteRace = false, folderCon
       return makeResponse({ '.tag':'file', name:'Modelo_inventario.xlsx', path_display:body.path, rev:currentRev, size:activeBytes.length });
     }
     if (u.includes('/files/download')) {
+      const path = JSON.parse(options.headers['Dropbox-API-Arg'] || '{}').path || '';
+      if (attachmentBytes.has(path)) return makeResponse(attachmentBytes.get(path), 200, { 'Dropbox-API-Result':JSON.stringify({ name:path.split('/').pop() }) });
       return makeResponse(activeBytes, 200, { 'Dropbox-API-Result':JSON.stringify({ rev:currentRev, name:'Modelo_inventario.xlsx' }) });
     }
     if (u.includes('/files/create_folder_v2')) {
@@ -62,7 +65,7 @@ async function setupStore({ race = false, attachmentWriteRace = false, folderCon
     if (u.includes('/files/delete_v2')) {
       const path=JSON.parse(options.body).path;
       const matches=[...backupFiles,...filePaths].filter(p=>p===path||p.startsWith(`${path}/`));
-      matches.forEach(p=>{backupFiles.delete(p);filePaths.delete(p);});
+      matches.forEach(p=>{backupFiles.delete(p);filePaths.delete(p);attachmentBytes.delete(p);});
       return matches.length ? makeResponse({ metadata:{'.tag':'folder',path_display:path} }) : makeResponse({ error_summary:'path/not_found/' },409);
     }
     if (u.includes('/files/copy_v2')) {
@@ -99,13 +102,14 @@ async function setupStore({ race = false, attachmentWriteRace = false, folderCon
       }
       if (filePaths.has(args.path)) return makeResponse({ error_summary:'path/conflict/file/' },409);
       filePaths.add(args.path);
+      attachmentBytes.set(args.path, bytes);
       return makeResponse({ '.tag':'file', name:args.path.split('/').pop(), path_display:args.path, rev:`attachment-${uploads.length}`, size:bytes.length });
     }
     throw new Error(`Unexpected Dropbox request: ${u}`);
   };
   const location = { href:'https://example.test/obrastock/', assigned:'', assign(url){ this.assigned=url; } };
   class TestCustomEvent { constructor(type, init = {}) { this.type=type; this.detail=init.detail || {}; } }
-  const window = { XLSX, isSecureContext:true, location, confirm:()=>true, dispatchEvent(event){ if (event.type==='obrastock:backup-progress') backupEvents.push({ ...event.detail }); return true; } };
+  const window = { XLSX, isSecureContext:true, location, confirm:()=>true, dispatchEvent(event){ if (event.type==='obrastock:operation-progress') progressEvents.push({ ...event.detail }); return true; } };
   const sandbox = {
     window, localStorage, sessionStorage, crypto, TextEncoder, TextDecoder, Uint8Array, ArrayBuffer, CustomEvent:TestCustomEvent,
     URL, URLSearchParams, Date, Math, Number, String, Object, Map, Set, JSON, btoa, atob,
@@ -118,7 +122,7 @@ async function setupStore({ race = false, attachmentWriteRace = false, folderCon
   localStorage.setItem('obrastock.dropbox.auth.v1',JSON.stringify({ access_token:'fake-access', refresh_token:'', expires_at:Date.now()+60*60*1000, account:null }));
   await window.ObraStore.initialize();
   await window.ObraStore.loadWorkbook();
-  return { store:window.ObraStore, uploads, window, session, backupEvents, filePaths, folderPaths, getRev:()=>currentRev, getBytes:()=>activeBytes, setRev:v=>{currentRev=v;}, setRaceRev:()=>{race=true;}, getMetadataCalls:()=>metadataCalls };
+  return { store:window.ObraStore, uploads, window, session, progressEvents, filePaths, folderPaths, attachmentBytes, getRev:()=>currentRev, getBytes:()=>activeBytes, setRev:v=>{currentRev=v;}, setRaceRev:()=>{race=true;}, getMetadataCalls:()=>metadataCalls };
 }
 
 (async()=>{
@@ -127,6 +131,7 @@ async function setupStore({ race = false, attachmentWriteRace = false, folderCon
   assert.equal(test.store.getPrefs().retention,10);
   test.store.savePrefs({ backupPolicy:'manual' });
   const created = await test.store.action('add_location',{name:'Lugar añadido',kind:'otro'});
+  assert.equal(test.progressEvents.slice(0,4).map(e=>`${e.active}:${e.operation}`).join(','),'true:save,true:save,true:save,false:','La barra debe cubrir la sincronización y mantenerse activa hasta completar el guardado del XLSX.');
   assert.equal(created.id,2);
   assert.equal(test.store.getState().locations.length,2);
   assert.equal(test.uploads.some(u=>u.path.startsWith('/Copias_de_seguridad/')),false,'No debe ejecutar copias automáticas con la opción inicial manual.');
@@ -138,7 +143,7 @@ async function setupStore({ race = false, attachmentWriteRace = false, folderCon
   const reread = XLSX.read(test.getBytes(),{type:'array'});
   assert.equal(XLSX.utils.sheet_to_json(reread.Sheets.Localizaciones,{header:1})[2][1],'Lugar añadido');
   const backup = await test.store.createBackup();
-  assert.equal(test.backupEvents.slice(0,2).map(e=>`${e.active}:${e.manual}`).join(','),'true:true,false:true','La copia debe emitir el inicio y el fin del progreso.');
+  assert.equal(test.progressEvents.slice(4,6).map(e=>`${e.active}:${e.operation}`).join(','),'true:backup,false:','La copia debe emitir el inicio y el fin del progreso.');
   assert.match(backup.name,/^manual_/);
   assert.ok(test.uploads.some(u=>u.path===`/Copias_de_seguridad/${backup.name}/Modelo_inventario.xlsx`));
   assert.ok(test.uploads.some(u=>u.path===`/Copias_de_seguridad/${backup.name}/backup_complete.txt`));
@@ -191,8 +196,14 @@ async function setupStore({ race = false, attachmentWriteRace = false, folderCon
   const imageFile = { name:'prueba-temporal.png', type:'image/png', size:pngBytes.length, arrayBuffer:async()=>pngBytes.buffer };
   const uploaded = await attachmentTest.store.uploadAttachment(1,'image1',imageFile);
   assert.ok(attachmentTest.folderPaths.has('/Adjuntos'),'La carpeta ya existente debe reconocerse después del conflicto de creación.');
+  const downloadedAttachment = await attachmentTest.store.downloadAttachment(uploaded.path);
+  assert.equal(downloadedAttachment.name,uploaded.path.split('/').pop(),'La descarga previa debe conservar el nombre del archivo de Dropbox.');
+  assert.deepEqual(Array.from(downloadedAttachment.bytes),Array.from(pngBytes),'El archivo descargado para la vista previa debe coincidir byte a byte con el adjunto.');
   assert.ok(attachmentTest.filePaths.has(uploaded.path),'La imagen debe haberse subido a Dropbox.');
   assert.equal(attachmentTest.uploads.filter(u=>u.path==='/Modelo_inventario.xlsx').length,2,'Ante un cambio concurrente, debe sincronizar y reintentar de forma segura el vínculo del adjunto.');
+  assert.equal(attachmentTest.progressEvents[0].operation,'attachment','El progreso debe empezar antes de subir el archivo de imagen.');
+  assert.ok(attachmentTest.progressEvents.slice(0,-1).every(e=>e.active),'La barra debe mantenerse activa a través del reintento de imagen y su guardado en XLSX.');
+  assert.equal(attachmentTest.progressEvents.at(-1).active,false,'La barra debe ocultarse al terminar el guardado del adjunto.');
   const linkedTool = attachmentTest.store.getState().tools.find(tool=>tool.id===1);
   assert.equal(linkedTool.images[0].path,uploaded.path,'La imagen debe quedar vinculada en el libro XLSX tras el reintento.');
   const attachmentBook = XLSX.read(attachmentTest.getBytes(),{type:'array'});
@@ -202,7 +213,7 @@ async function setupStore({ race = false, attachmentWriteRace = false, folderCon
   const backupFailureTest = await setupStore({ backupFailure:true });
   backupFailureTest.store.savePrefs({ backupPolicy:'manual' });
   await assert.rejects(backupFailureTest.store.createBackup(),/Dropbox: server_error/);
-  assert.equal(backupFailureTest.backupEvents.map(e=>`${e.active}:${e.manual}`).join(','),'true:true,false:true','El progreso debe terminar también cuando falla la copia.');
+  assert.equal(backupFailureTest.progressEvents.map(e=>`${e.active}:${e.operation}`).join(','),'true:backup,false:','El progreso debe terminar también cuando falla la copia.');
 
   const orphanCleanupTest = await setupStore({ backupFailure:true });
   const cleanupImage = { name:'temporal.png', type:'image/png', size:pngBytes.length, arrayBuffer:async()=>pngBytes.buffer };
@@ -210,5 +221,5 @@ async function setupStore({ race = false, attachmentWriteRace = false, folderCon
   assert.equal(orphanCleanupTest.filePaths.size,0,'Si el XLSX no llega a escribirse, elimina el archivo nuevo que quedó sin vínculo.');
   assert.equal(orphanCleanupTest.store.getState().tools.find(tool=>tool.id===1).images[0].path,'');
 
-  console.log('PASS: conflictos de Dropbox, vínculo seguro de adjuntos, progreso de copias y almacenamiento XLSX.');
+  console.log('PASS: conflictos de Dropbox, vínculo seguro de adjuntos, progreso de guardados, adjuntos y copias, y almacenamiento XLSX.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

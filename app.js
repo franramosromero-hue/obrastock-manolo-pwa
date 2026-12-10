@@ -17,6 +17,12 @@ let idleLockTimer = null;
 let localUnlocked = !window.ObraStore?.getPrefs().localPassword;
 let loadError = '';
 let workbookLoaded = false;
+let attachmentPreviewObjectUrl = '';
+let attachmentPreviewBlob = null;
+let attachmentPreviewName = '';
+let attachmentPreviewDownloadName = '';
+let attachmentPreviewRequestId = 0;
+let attachmentPreviewReturnFocus = null;
 const ACCESS_IDLE_MS = 30 * 60 * 1000;
 
 const PAGE_INFO = {
@@ -379,18 +385,91 @@ function openLocalPasswordSettings() {
 }
 async function hydrateDropboxLinks(root = document) {
   if (!window.ObraStore?.getAuth()?.access_token) return;
-  const targets = [...root.querySelectorAll('[data-dropbox-link],[data-dropbox-image]')];
-  const paths = [...new Set(targets.map(el => el.dataset.dropboxLink || el.dataset.dropboxImage).filter(Boolean))];
+  const targets = [...root.querySelectorAll('[data-dropbox-image]')];
+  const paths = [...new Set(targets.map(el => el.dataset.dropboxImage).filter(Boolean))];
   await Promise.all(paths.map(async path => {
     try {
       const link = await window.ObraStore.fileLink(path);
-      for (const el of targets) {
-        if ((el.dataset.dropboxLink || el.dataset.dropboxImage) !== path) continue;
-        if (el.hasAttribute('data-dropbox-link')) el.href = link;
-        if (el.hasAttribute('data-dropbox-image')) el.src = link;
-      }
-    } catch (_) { /* el adjunto seguirá mostrándose con su nombre aunque el enlace no esté disponible */ }
+      for (const el of targets) if (el.dataset.dropboxImage === path) el.src = link;
+    } catch (_) { /* la miniatura puede quedar vacía; su botón de vista previa sigue disponible */ }
   }));
+}
+function safeAttachmentFilename(name, path = '') {
+  const fallback = String(path || '').split('/').pop() || 'adjunto';
+  return String(name || fallback).split(/[\\/]/).pop().replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 180) || 'adjunto';
+}
+function attachmentMimeType(type, name) {
+  if (type === 'pdf' || String(name).toLowerCase().endsWith('.pdf')) return 'application/pdf';
+  const extension = String(name || '').split('.').pop().toLowerCase();
+  return ({ jpg:'image/jpeg', jpeg:'image/jpeg', png:'image/png', webp:'image/webp' })[extension] || (type === 'image' ? 'image/jpeg' : 'application/octet-stream');
+}
+function closeAttachmentPreview() {
+  attachmentPreviewRequestId++;
+  const root = $('#previewRoot');
+  if (root) root.innerHTML = '';
+  if (attachmentPreviewObjectUrl) URL.revokeObjectURL(attachmentPreviewObjectUrl);
+  attachmentPreviewObjectUrl = '';
+  attachmentPreviewBlob = null;
+  attachmentPreviewName = '';
+  attachmentPreviewDownloadName = '';
+  document.body.classList.remove('attachment-preview-open');
+  const returnFocus = attachmentPreviewReturnFocus;
+  attachmentPreviewReturnFocus = null;
+  if (returnFocus?.isConnected && typeof returnFocus.focus === 'function') setTimeout(() => returnFocus.focus(), 0);
+}
+async function openAttachmentPreview(path, type, name = '') {
+  const root = $('#previewRoot');
+  if (!root || !path) return;
+  if (attachmentPreviewObjectUrl) URL.revokeObjectURL(attachmentPreviewObjectUrl);
+  attachmentPreviewObjectUrl = '';
+  attachmentPreviewBlob = null;
+  attachmentPreviewDownloadName = '';
+  const requestId = ++attachmentPreviewRequestId;
+  attachmentPreviewName = safeAttachmentFilename(name, path);
+  attachmentPreviewReturnFocus = document.activeElement;
+  document.body.classList.add('attachment-preview-open');
+  const kindLabel = type === 'pdf' ? 'PDF' : 'imagen';
+  root.innerHTML = `<section class="attachment-preview-overlay" role="dialog" aria-modal="true" aria-labelledby="attachmentPreviewTitle">
+    <header class="attachment-preview-toolbar"><div class="attachment-preview-heading"><span class="attachment-preview-kicker">VISTA PREVIA</span><h2 id="attachmentPreviewTitle">${escapeHtml(attachmentPreviewName)}</h2></div>
+      <div class="attachment-preview-controls"><button class="button button-secondary" id="attachmentPreviewDownload" data-preview-download type="button" disabled>Descargar</button><button class="button button-primary" data-preview-close type="button">Cerrar</button></div>
+    </header>
+    <main id="attachmentPreviewStage" class="attachment-preview-stage" tabindex="0"><div class="attachment-preview-loading" role="status"><span class="spinner"></span><span>Cargando ${kindLabel} desde Dropbox…</span></div></main>
+  </section>`;
+  root.querySelector('[data-preview-close]')?.focus();
+  try {
+    const file = await window.ObraStore.downloadAttachment(path);
+    if (requestId !== attachmentPreviewRequestId || !root.querySelector('.attachment-preview-overlay')) return;
+    const downloadedName = safeAttachmentFilename(file.name, path);
+    attachmentPreviewName = safeAttachmentFilename(name || downloadedName, path);
+    const title = $('#attachmentPreviewTitle', root);
+    if (title) title.textContent = attachmentPreviewName;
+    const mime = attachmentMimeType(type, downloadedName || attachmentPreviewName);
+    const extension = type === 'pdf' ? 'pdf' : mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
+    const downloadCandidate = /\.(?:pdf|jpe?g|png|webp)$/i.test(attachmentPreviewName) ? attachmentPreviewName : downloadedName;
+    attachmentPreviewDownloadName = /\.(?:pdf|jpe?g|png|webp)$/i.test(downloadCandidate) ? downloadCandidate : `${downloadCandidate}.${extension}`;
+    attachmentPreviewBlob = new Blob([file.bytes], { type:mime });
+    attachmentPreviewObjectUrl = URL.createObjectURL(attachmentPreviewBlob);
+    const stage = $('#attachmentPreviewStage', root);
+    if (stage && mime === 'application/pdf') stage.innerHTML = `<iframe class="attachment-preview-pdf" src="${escapeHtml(attachmentPreviewObjectUrl)}" title="Vista previa de ${escapeHtml(attachmentPreviewName)}"></iframe>`;
+    else if (stage) stage.innerHTML = `<img class="attachment-preview-image" src="${escapeHtml(attachmentPreviewObjectUrl)}" alt="Vista previa de ${escapeHtml(attachmentPreviewName)}">`;
+    const download = $('#attachmentPreviewDownload', root);
+    if (download) download.disabled = false;
+  } catch (error) {
+    if (requestId !== attachmentPreviewRequestId || !root.querySelector('.attachment-preview-overlay')) return;
+    const stage = $('#attachmentPreviewStage', root);
+    if (stage) stage.innerHTML = `<div class="attachment-preview-error"><strong>No se pudo abrir la vista previa.</strong><p>${escapeHtml(error.message || 'Comprueba la conexión con Dropbox e inténtalo de nuevo.')}</p></div>`;
+  }
+}
+function downloadAttachmentPreview() {
+  if (!attachmentPreviewBlob) return;
+  const downloadUrl = URL.createObjectURL(attachmentPreviewBlob);
+  const link = document.createElement('a');
+  link.href = downloadUrl;
+  link.download = attachmentPreviewDownloadName || attachmentPreviewName || 'adjunto';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(downloadUrl), 60_000);
 }
 
 function renderImportNotes() {
@@ -605,12 +684,13 @@ function renderQueries() {
     <div class="callout" style="margin-top:15px"><strong>Cómo se calcula:</strong> para una fecha pasada se toma el último movimiento registrado hasta ese día. En el stock por cantidad se suman las entradas y se restan las salidas de cada localización.</div>`;
 }
 
-function openModal({ title, description = '', body = '', submitText = 'Guardar', cancelText = 'Cancelar', onSubmit = null, wide = false, kicker = 'GESTIÓN', closeable = true }) {
+function openModal({ title, description = '', body = '', submitText = 'Guardar', cancelText = 'Cancelar', onSubmit = null, wide = false, kicker = 'GESTIÓN', closeable = true, footerActions = '' }) {
   const root = $('#modalRoot');
   modalCanClose = closeable;
   const formStart = onSubmit ? '<form id="modalForm" novalidate>' : '';
   const cancelButton = closeable ? `<button class="button button-quiet" type="button" data-modal-close>${escapeHtml(cancelText)}</button>` : '';
-  const formEnd = onSubmit ? `<div class="modal-footer">${cancelButton}<button class="button button-primary" id="modalSubmit" type="submit">${escapeHtml(submitText)}</button></div></form>` : (closeable ? `<div class="modal-footer"><button class="button button-secondary" type="button" data-modal-close>Cerrar</button></div>` : '');
+  const footerActionGroup = footerActions ? `<div class="modal-footer-actions">${footerActions}</div>` : '';
+  const formEnd = onSubmit ? `<div class="modal-footer">${cancelButton}<button class="button button-primary" id="modalSubmit" type="submit">${escapeHtml(submitText)}</button></div></form>` : ((closeable || footerActions) ? `<div class="modal-footer ${footerActions ? 'modal-footer-custom' : ''}">${footerActionGroup}${closeable ? '<button class="button button-secondary" type="button" data-modal-close>Cerrar</button>' : ''}</div>` : '');
   const closeButton = closeable ? `<button type="button" class="modal-close" data-modal-close aria-label="Cerrar">×</button>` : '';
   root.innerHTML = `<div class="modal-backdrop"><section class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
     <header class="modal-header"><div><div class="modal-kicker">${escapeHtml(kicker)}</div><h2 id="modalTitle">${escapeHtml(title)}</h2>${description ? `<p>${escapeHtml(description)}</p>` : ''}</div>${closeButton}</header>
@@ -721,11 +801,14 @@ function attachmentEditor(tool, kind) {
   const path = isManual ? tool?.manual_path : (image?.path || (slot===1 ? tool?.image_path : ''));
   const name = isManual ? tool?.manual_name : (image?.name || (slot===1 ? tool?.image_name : ''));
   const label = isManual ? 'Manual de uso en PDF' : `Imagen ${slot} de la máquina`;
+  const previewName = name || (isManual ? 'Manual PDF' : `Imagen ${slot}`);
+  const previewType = isManual ? 'pdf' : 'image';
+  const previewData = `data-attachment-preview data-preview-type="${previewType}" data-preview-path="${escapeHtml(path)}" data-preview-name="${escapeHtml(previewName)}"`;
   const fieldName = `${kind}_file`;
   const removeName = `remove_${kind}`;
   const accept = isManual ? '.pdf,application/pdf' : 'image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp';
   const help = isManual ? 'PDF de hasta 30 MB. Se guarda en Dropbox.' : 'JPG, PNG o WEBP de hasta 12 MB. Se guarda en Dropbox.';
-  const existing = path ? `<div class="attachment-current">${isManual ? `<span class="attachment-file-icon">PDF</span>` : `<img class="attachment-thumb" data-dropbox-image="${escapeHtml(path)}" alt="${escapeHtml(label)} de ${escapeHtml(tool?.name || 'la herramienta')}">`}<div class="attachment-current-info"><a data-dropbox-link="${escapeHtml(path)}" href="#" target="_blank" rel="noopener">${escapeHtml(name || (isManual ? 'Abrir manual PDF' : `Abrir imagen ${slot}`))}</a><small>Archivo guardado en Dropbox</small></div><label class="attachment-remove"><input type="checkbox" name="${removeName}" value="1"> Quitar</label></div>` : '';
+  const existing = path ? `<div class="attachment-current">${isManual ? `<span class="attachment-file-icon">PDF</span>` : `<button class="attachment-thumb-button" type="button" ${previewData} aria-label="Vista previa de ${escapeHtml(label)}"><img class="attachment-thumb" data-dropbox-image="${escapeHtml(path)}" alt="${escapeHtml(label)} de ${escapeHtml(tool?.name || 'la herramienta')}"></button>`}<div class="attachment-current-info"><button class="attachment-preview-link" type="button" ${previewData}>${escapeHtml(previewName)}</button><small>Archivo guardado en Dropbox · pulsa para previsualizar</small></div><label class="attachment-remove"><input type="checkbox" name="${removeName}" value="1"> Quitar</label></div>` : '';
   return `<div class="form-field full"><label for="${fieldName}">${label}</label><input id="${fieldName}" name="${fieldName}" type="file" accept="${accept}"><small>${help}</small>${existing}</div>`;
 }
 
@@ -980,11 +1063,12 @@ function openDetail(id) {
   const attrs = Object.entries(tool.attributes || {});
   const attributesHtml = attrs.length ? attrs.map(([key,val]) => `<div class="detail-field"><span>${escapeHtml(key)}</span><strong>${escapeHtml(val || '—')}</strong></div>`).join('') : '';
   const stockHtml = tool.tracking_type === 'cantidad' ? Object.entries(tool.stock_by_location || {}).map(([id,qty]) => `<div class="detail-field"><span>${escapeHtml(locationName(id))}</span><strong>${formatNumber(qty)} ${escapeHtml(tool.unit)}</strong></div>`).join('') : '';
-  const imageCards = (tool.images || []).filter(image => image.path).map(image =>
-    `<a class="detail-image-link" data-dropbox-link="${escapeHtml(image.path)}" href="#" target="_blank" rel="noopener"><img class="detail-image" data-dropbox-image="${escapeHtml(image.path)}" alt="Imagen ${image.slot} de ${escapeHtml(tool.name)}"><span>${escapeHtml(image.name || `Imagen ${image.slot}`)}</span></a>`
-  ).join('');
+  const imageCards = (tool.images || []).filter(image => image.path).map(image => {
+    const imageName = image.name || `Imagen ${image.slot}`;
+    return `<button class="detail-image-link" type="button" data-attachment-preview data-preview-type="image" data-preview-path="${escapeHtml(image.path)}" data-preview-name="${escapeHtml(imageName)}" aria-label="Previsualizar ${escapeHtml(imageName)}"><img class="detail-image" data-dropbox-image="${escapeHtml(image.path)}" alt="Imagen ${image.slot} de ${escapeHtml(tool.name)}"><span>${escapeHtml(imageName)}</span></button>`;
+  }).join('');
   const attachmentsHtml = `<div class="detail-section-heading">Manual y fotografías (hasta 3)</div><div class="detail-attachments">
-    ${tool.manual_path ? `<a class="attachment-link" data-dropbox-link="${escapeHtml(tool.manual_path)}" href="#" target="_blank" rel="noopener"><span class="attachment-file-icon">PDF</span><span><strong>Manual de uso</strong><small>${escapeHtml(tool.manual_name || 'Abrir documento PDF')}</small></span><span class="attachment-open">Abrir ↗</span></a>` : `<div class="attachment-empty">Sin manual PDF añadido</div>`}
+    ${tool.manual_path ? `<button class="attachment-link" type="button" data-attachment-preview data-preview-type="pdf" data-preview-path="${escapeHtml(tool.manual_path)}" data-preview-name="${escapeHtml(tool.manual_name || 'Manual.pdf')}"><span class="attachment-file-icon">PDF</span><span><strong>Manual de uso</strong><small>${escapeHtml(tool.manual_name || 'Previsualizar documento PDF')}</small></span><span class="attachment-open">Vista previa ↗</span></button>` : `<div class="attachment-empty">Sin manual PDF añadido</div>`}
     ${imageCards || '<div class="attachment-empty">Sin imágenes añadidas</div>'}
   </div>`;
   const historyHtml = history.length ? history.map(m => `<div class="history-row"><div class="history-date">${formatDate(m.date)}</div><div><strong>${escapeHtml(movementLabel(m.movement_type))}: ${escapeHtml(m.from_name || '—')} → ${escapeHtml(m.to_name || (m.movement_type==='baja'?'Baja':'—'))}</strong><p>${m.tracking_type==='cantidad'?`${formatNumber(m.quantity)} ${escapeHtml(m.unit)} · `:''}${m.responsible?`Responsable: ${escapeHtml(m.responsible)} · `:''}${m.due_date?`Devolución: ${formatDate(m.due_date)} · `:''}${escapeHtml(m.notes || '')}</p></div></div>`).join('') : '<div class="empty-alerts">No hay movimientos de esta ficha.</div>';
@@ -1006,9 +1090,8 @@ function openDetail(id) {
       ${tool.source_file ? `<div class="detail-field" style="grid-column:1/-1"><span>Origen de los datos</span><strong>${escapeHtml(tool.source_file)}</strong></div>` : ''}
     </div>
     ${attachmentsHtml}
-    <div class="detail-section-heading">Historial de localizaciones y movimientos</div><div class="history-list">${historyHtml}</div>
-    <div style="display:flex;gap:7px;flex-wrap:wrap;margin-top:15px">${controls}</div>`;
-  openModal({ title:'Ficha de herramienta', description:tool.tracking_type==='individual' ? `Código ${tool.code}` : 'Control de existencias por localización', body, wide:true, kicker:'FICHA E HISTORIAL' });
+    <div class="detail-section-heading">Historial de localizaciones y movimientos</div><div class="history-list">${historyHtml}</div>`;
+  openModal({ title:'Ficha de herramienta', description:tool.tracking_type==='individual' ? `Código ${tool.code}` : 'Control de existencias por localización', body, wide:true, kicker:'FICHA E HISTORIAL', footerActions:controls });
 }
 
 function openDetailForLocation(id) { openLocationModal(id); }
@@ -1067,13 +1150,24 @@ function showExpiryAlert() {
   });
 }
 
-function setBackupProgress(active) {
-  const indicator = $('#backupProgress');
+function setOperationProgress(active, operation = '') {
+  const indicator = $('#operationProgress');
   if (!indicator) return;
+  const labels = {
+    backup:'Creando una copia de seguridad en Dropbox…',
+    attachment:'Guardando el adjunto en Dropbox…',
+    save:'Guardando cambios en Dropbox…',
+    create_workbook:'Creando el libro en Dropbox…',
+  };
+  const label = labels[operation] || 'Guardando en Dropbox…';
   indicator.hidden = !active;
   indicator.setAttribute('aria-busy', active ? 'true' : 'false');
+  const labelElement = $('#operationProgressLabel');
+  const bar = $('#operationProgressBar');
+  if (labelElement) labelElement.textContent = label;
+  if (bar) bar.setAttribute('aria-label', label.replace(/…$/, ''));
 }
-window.addEventListener('obrastock:backup-progress', event => setBackupProgress(!!event.detail?.active));
+window.addEventListener('obrastock:operation-progress', event => setOperationProgress(!!event.detail?.active, event.detail?.operation || ''));
 function openBackup() {
   postAction('backup').then(result => toast(`Copia guardada en ${result.folder}/${result.name}`)).catch(error => toast(error.message, 'error'));
 }
@@ -1179,7 +1273,37 @@ $('#modalRoot').addEventListener('click', event => {
   const button = event.target.closest('[data-action]');
   if (button) handleAction(button.dataset.action, button.dataset.id || button.dataset.theme || '').catch(error => toast(error.message, 'error'));
 });
-document.addEventListener('keydown', event => { if (modalCanClose && event.key === 'Escape' && $('#modalRoot .modal-backdrop')) closeModal(); });
+document.addEventListener('click', event => {
+  const closeButton = event.target.closest('[data-preview-close]');
+  if (closeButton && $('#previewRoot .attachment-preview-overlay')) { closeAttachmentPreview(); return; }
+  const downloadButton = event.target.closest('[data-preview-download]');
+  if (downloadButton && !downloadButton.disabled) { downloadAttachmentPreview(); return; }
+  const previewTrigger = event.target.closest('[data-attachment-preview]');
+  if (previewTrigger) {
+    event.preventDefault();
+    openAttachmentPreview(previewTrigger.dataset.previewPath, previewTrigger.dataset.previewType, previewTrigger.dataset.previewName).catch(error => toast(error.message || 'No se pudo abrir el adjunto.', 'error'));
+  }
+});
+document.addEventListener('keydown', event => {
+  const preview = $('#previewRoot .attachment-preview-overlay');
+  if (preview) {
+    if (event.key === 'Escape') { event.preventDefault(); closeAttachmentPreview(); return; }
+    if (event.key === 'Tab') {
+      const focusable = [...preview.querySelectorAll('button:not([disabled]), iframe, [tabindex="0"]')].filter(el => !el.hidden);
+      if (focusable.length) {
+        const first = focusable[0], last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+      }
+    }
+    return;
+  }
+  if (modalCanClose && event.key === 'Escape' && $('#modalRoot .modal-backdrop')) closeModal();
+});
+document.addEventListener('focusin', event => {
+  const preview = $('#previewRoot .attachment-preview-overlay');
+  if (preview && !preview.contains(event.target)) preview.querySelector('[data-preview-close]')?.focus();
+});
 $('#backupBtn').addEventListener('click', openBackup);
 $('#lockBtn').addEventListener('click', lockLocalApp);
 $('#pageRoot').addEventListener('input', event => {

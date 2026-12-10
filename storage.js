@@ -483,7 +483,7 @@
         expired_count: tools.filter(t => t.expired).length,
       },
       import_notes: notes,
-      server: { version: '0.4.7', database_file: workbookPath.split('/').pop() || 'Modelo_inventario.xlsx' },
+      server: { version: '0.4.9', database_file: workbookPath.split('/').pop() || 'Modelo_inventario.xlsx' },
     };
   }
 
@@ -810,11 +810,29 @@
     return `backup_${stamp}_${randomString(5)}`;
   }
   let backupQueue = Promise.resolve();
-  function announceBackupProgress(active, manual) {
+  const activeOperations = new Map();
+  let progressSequence = 0;
+  function dispatchOperationProgress() {
     try {
       if (typeof window.dispatchEvent !== 'function' || typeof CustomEvent !== 'function') return;
-      window.dispatchEvent(new CustomEvent('obrastock:backup-progress', { detail: { active: !!active, manual: !!manual } }));
-    } catch (_) { /* La interfaz de progreso nunca debe impedir una copia. */ }
+      const entries = [...activeOperations.values()];
+      const current = entries[entries.length - 1] || {};
+      window.dispatchEvent(new CustomEvent('obrastock:operation-progress', {
+        detail: { active: entries.length > 0, operation: current.operation || '', manual: !!current.manual },
+      }));
+    } catch (_) { /* La interfaz de progreso nunca debe impedir una escritura. */ }
+  }
+  function beginOperationProgress(operation, manual = false) {
+    const token = ++progressSequence;
+    activeOperations.set(token, { operation, manual });
+    dispatchOperationProgress();
+    let ended = false;
+    return () => {
+      if (ended) return;
+      ended = true;
+      activeOperations.delete(token);
+      dispatchOperationProgress();
+    };
   }
   async function performBackup(manual = true) {
     if (!documentData || !workbookBytes) await loadWorkbook();
@@ -851,9 +869,9 @@
   }
   function createBackup(manual = true) {
     const operation = backupQueue.catch(() => {}).then(async () => {
-      announceBackupProgress(true, manual);
+      const endProgress = beginOperationProgress('backup', manual);
       try { return await performBackup(manual); }
-      finally { announceBackupProgress(false, manual); }
+      finally { endProgress(); }
     });
     backupQueue = operation.catch(() => {});
     return operation;
@@ -870,6 +888,7 @@
     return error;
   }
   async function saveDocument(nextDoc, options = {}) {
+    const endProgress = beginOperationProgress('save');
     let backupCompleted = false;
     let workbookUploadStarted = false;
     try {
@@ -905,6 +924,8 @@
       if (!workbookUploadStarted) error.safeToDeleteAttachment = true;
       if (typeof error.backupCompleted === 'undefined') error.backupCompleted = backupCompleted;
       throw error;
+    } finally {
+      endProgress();
     }
   }
   const UPDATE_TOOL_FIELDS = ['code','name','category','brand','model','serial','manufacture_date','purchase_date','expiry_date','expiry_ignored','attributes_json','notes','unit','minimum_stock'];
@@ -916,43 +937,53 @@
   }
   async function runAction(action, data = {}) {
     if (action === 'backup') {
+      const endBackupProgress = beginOperationProgress('backup', true);
+      try {
+        await syncIfChanged();
+        return await createBackup(true);
+      } finally { endBackupProgress(); }
+    }
+    const isReadOnly = action === 'query_location' || action === 'state';
+    const endActionProgress = isReadOnly ? null : beginOperationProgress('save');
+    try {
       await syncIfChanged();
-      return createBackup(true);
-    }
-    await syncIfChanged();
-    const baseDocument = documentData;
-    const working = JSON.parse(JSON.stringify(baseDocument));
-    const result = mutateDoc(working, action, data);
-    if (result.changed) {
-      const removePath = result.result?.removed_path || '';
-      try { await saveDocument(working); }
-      catch (error) {
-        if (action !== 'update_tool' || error.code !== 'DROPBOX_WORKBOOK_REVISION_CONFLICT' || !error.synced || !documentData) throw error;
-        if (toolFieldsChanged(baseDocument, documentData, data.id)) {
-          const conflict = new Error('Dropbox sincronizó cambios recientes en esta misma ficha. No guardé el formulario para no pisarlos; cierra y vuelve a abrir la ficha, revisa los datos actuales y guarda de nuevo.');
-          conflict.code = 'DROPBOX_WORKBOOK_REVISION_CONFLICT';
-          conflict.synced = true;
-          throw conflict;
+      const baseDocument = documentData;
+      const working = JSON.parse(JSON.stringify(baseDocument));
+      const result = mutateDoc(working, action, data);
+      if (result.changed) {
+        const removePath = result.result?.removed_path || '';
+        try { await saveDocument(working); }
+        catch (error) {
+          if (action !== 'update_tool' || error.code !== 'DROPBOX_WORKBOOK_REVISION_CONFLICT' || !error.synced || !documentData) throw error;
+          if (toolFieldsChanged(baseDocument, documentData, data.id)) {
+            const conflict = new Error('Dropbox sincronizó cambios recientes en esta misma ficha. No guardé el formulario para no pisarlos; cierra y vuelve a abrir la ficha, revisa los datos actuales y guarda de nuevo.');
+            conflict.code = 'DROPBOX_WORKBOOK_REVISION_CONFLICT';
+            conflict.synced = true;
+            throw conflict;
+          }
+          const retryDocument = JSON.parse(JSON.stringify(documentData));
+          mutateDoc(retryDocument, action, data);
+          await saveDocument(retryDocument, { skipBackup:error.backupCompleted === true });
         }
-        const retryDocument = JSON.parse(JSON.stringify(documentData));
-        mutateDoc(retryDocument, action, data);
-        await saveDocument(retryDocument, { skipBackup:error.backupCompleted === true });
+        if (removePath) { try { await deleteFile(removePath); } catch (_) {} }
       }
-      if (removePath) { try { await deleteFile(removePath); } catch (_) {} }
-    }
-    return result.result;
+      return result.result;
+    } finally { if (endActionProgress) endActionProgress(); }
   }
   async function createWorkbook() {
-    await ensureConnected();
-    try { await getMetadata(prefs.workbookPath); throw new Error('Ya existe un archivo en esa ruta. No lo he sobrescrito.'); }
-    catch (error) { if (!/not_found|No encuentro ese archivo|path\/not_found/i.test(error.message)) throw error; }
-    const parent = prefs.workbookPath.slice(0, prefs.workbookPath.lastIndexOf('/'));
-    if (parent) await ensureFolderTree(parent);
-    const empty = emptyDoc();
-    const bytes = serializeWorkbook(empty);
-    const result = await uploadFile(prefs.workbookPath, bytes, 'add');
-    documentData = empty; workbookRev = result.rev || ''; workbookBytes = bytes;
-    return getState(documentData, prefs.workbookPath);
+    const endProgress = beginOperationProgress('create_workbook');
+    try {
+      await ensureConnected();
+      try { await getMetadata(prefs.workbookPath); throw new Error('Ya existe un archivo en esa ruta. No lo he sobrescrito.'); }
+      catch (error) { if (!/not_found|No encuentro ese archivo|path\/not_found/i.test(error.message)) throw error; }
+      const parent = prefs.workbookPath.slice(0, prefs.workbookPath.lastIndexOf('/'));
+      if (parent) await ensureFolderTree(parent);
+      const empty = emptyDoc();
+      const bytes = serializeWorkbook(empty);
+      const result = await uploadFile(prefs.workbookPath, bytes, 'add');
+      documentData = empty; workbookRev = result.rev || ''; workbookBytes = bytes;
+      return getState(documentData, prefs.workbookPath);
+    } finally { endProgress(); }
   }
   function attachmentForSlot(attachments, toolId, normalizedKind) {
     const isManual = normalizedKind === 'manual';
@@ -971,6 +1002,11 @@
     try { await deleteFile(path); } catch (_) {}
   }
   async function uploadAttachment(toolId, kind, file) {
+    const endProgress = beginOperationProgress('attachment');
+    try { return await performUploadAttachment(toolId, kind, file); }
+    finally { endProgress(); }
+  }
+  async function performUploadAttachment(toolId, kind, file) {
     await syncIfChanged();
     const tool = ensureTool(documentData, toolId);
     const normalizedKind = kind === 'image' ? 'image1' : String(kind);
@@ -1039,6 +1075,11 @@
     tempLinks.set(path, { link, expiresAt: Date.now() + 3.5 * 60 * 60_000 });
     return link;
   }
+  async function getAttachmentFile(path) {
+    const normalized = normalizeDropboxPath(path);
+    const file = await downloadFile(normalized);
+    return { bytes:file.bytes, name:file.meta?.name || normalized.split('/').pop() || 'adjunto' };
+  }
   async function initialize() {
     await handleOAuthReturn();
     if (getAuth()?.access_token) {
@@ -1051,7 +1092,7 @@
   window.ObraStore = {
     getPrefs, savePrefs, getAuth, clearAuth, accountLabel, initialize, startOAuth,
     disconnect: revokeToken, loadWorkbook, refresh: syncIfChanged, action: runAction,
-    createWorkbook, uploadAttachment, fileLink: getFileLink,
+    createWorkbook, uploadAttachment, fileLink: getFileLink, downloadAttachment: getAttachmentFile,
     getState: () => documentData ? getState(documentData, prefs.workbookPath) : null,
     isWorkbookLoaded: () => !!documentData,
     createBackup: () => createBackup(true),

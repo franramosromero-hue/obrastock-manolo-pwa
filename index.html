@@ -5,7 +5,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark light">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://dropboxusercontent.com https://*.dropboxusercontent.com; font-src 'self' data:; connect-src 'self' https://api.dropbox.com https://api.dropboxapi.com https://content.dropboxapi.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://dropboxusercontent.com https://*.dropboxusercontent.com; frame-src 'self' blob:; font-src 'self' data:; connect-src 'self' https://api.dropbox.com https://api.dropboxapi.com https://content.dropboxapi.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
   <meta name="theme-color" content="#0c1218">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -55,7 +55,7 @@
           <div class="local-card-icon"><span class="status-dot"></span></div>
           <div><strong id="sidebarSyncTitle">Base compartida en Dropbox</strong><small id="sidebarSyncText">Cada dispositivo se conecta por separado</small></div>
         </div>
-        <div class="sidebar-version">Versión independiente · 0.4.7</div>
+        <div class="sidebar-version">Versión independiente · 0.4.9</div>
       </div>
     </aside>
 
@@ -69,15 +69,16 @@
         </div>
       </header>
 
-      <div id="backupProgress" class="backup-progress" hidden role="status" aria-live="polite" aria-atomic="true">
-        <span class="sr-only">Creando una copia de seguridad en Dropbox</span>
-        <div class="backup-progress-track" role="progressbar" aria-label="Copia de seguridad en curso" aria-valuetext="En curso"><span></span></div>
-      </div>
       <main id="pageRoot" class="page-root" tabindex="-1"><div class="loading-state"><span class="spinner"></span><span>Preparando ObraStock…</span></div></main>
       <footer class="app-footer"><span><span class="status-dot"></span> El libro y los adjuntos se sincronizan con Dropbox</span><span><a href="./source.html">Código y licencia · AGPL</a></span><span id="footerDb">Base compartida · Modelo_inventario.xlsx</span></footer>
     </div>
   </div>
+  <div id="operationProgress" class="operation-progress" hidden role="status" aria-live="polite" aria-atomic="true" aria-busy="false">
+    <span id="operationProgressLabel" class="sr-only">Guardando en Dropbox…</span>
+    <div id="operationProgressBar" class="operation-progress-track" role="progressbar" aria-label="Guardando en Dropbox" aria-valuetext="En curso"><span></span></div>
+  </div>
   <div id="modalRoot" aria-live="polite"></div>
   <div id="toastRegion" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+  <div id="previewRoot"></div>
 </body>
 </html>

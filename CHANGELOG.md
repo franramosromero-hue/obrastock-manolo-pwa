@@ -1,6 +1,19 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # Registro de cambios de ObraStock PWA
 
+## 0.4.9 · 9 de diciembre de 2026
+
+- Las imágenes y los PDF adjuntos se muestran en una vista previa a pantalla completa superpuesta a la app; al cerrarla, se vuelve a la ficha o al formulario que estaba abierto.
+- Añadido un botón de descarga explícito en la vista previa. La apertura obtiene el archivo desde Dropbox y lo presenta como imagen o PDF local, sin abrir la URL temporal de Dropbox ni descargarlo inmediatamente.
+- La vista previa cubre tanto los adjuntos de la ficha como los enlaces de los formularios de edición.
+- Pruebas sintéticas ampliadas para comprobar la descarga byte a byte de adjuntos desde Dropbox.
+
+## 0.4.8 · 9 de diciembre de 2026
+
+- La barra indeterminada ahora permanece visible en la parte superior durante la sincronización y cualquier escritura en Dropbox: guardado del libro, subida de adjuntos, creación de un libro y copias. Se mantiene activa durante los reintentos y se oculta al terminar, incluso si falla.
+- Los diálogos de ficha usan un área de desplazamiento independiente para el contenido y el historial; los botones de acción quedan en un pie fijo, fuera del carril del scroll.
+- Pruebas ampliadas para comprobar el progreso durante los guardados y la subida de adjuntos.
+
 ## 0.4.7 · 9 de diciembre de 2026
 
 - Diagnóstico de errores HTTP 409 de Dropbox con la operación y la ruta implicadas, en lugar de mostrar un mensaje genérico para todos los conflictos.

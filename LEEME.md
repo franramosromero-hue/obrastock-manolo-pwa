@@ -1,4 +1,4 @@
-# ObraStock PWA 0.4.7 · guía rápida
+# ObraStock PWA 0.4.9 · guía rápida
 
 ## Qué cambia
 
@@ -24,7 +24,9 @@ El libro ya está en la carpeta de aplicación de Dropbox que corresponde a `Obr
 - Al abrir, la app descarga el libro desde Dropbox. Cada cambio se sube al momento.
 - Antes de guardar se comprueba la revisión del libro. Si Dropbox la cambia justo durante la escritura, ObraStock sincroniza y solo reintenta automáticamente cuando puede conservar los cambios remotos sin pisar ediciones simultáneas en los mismos campos. Si la ficha también cambió, detiene el guardado y pide volver a abrirla para revisar los datos actuales.
 - Al guardar una imagen o un PDF, si cambia el libro durante la escritura, ObraStock sincroniza e intenta vincularlo una vez solo si ese hueco de adjunto sigue intacto. Si otra edición cambió el mismo hueco, no la sustituye.
-- La barra verde animada de la cabecera indica que hay una copia de seguridad manual o automática en curso; no representa un porcentaje.
+- La barra verde animada aparece mientras ObraStock sincroniza y guarda cambios en Dropbox, sube un adjunto, crea un libro o genera una copia. Es indeterminada; no representa un porcentaje.
+- En las fichas, los botones de acción quedan en el pie fijo del diálogo; solo el contenido y el historial se desplazan, para que la barra de scroll no los tape.
+- Las imágenes y los PDF de las fichas se abren en una vista previa a pantalla completa, con descarga opcional; al cerrar, vuelves a la app tal como estaba.
 - No editéis el Excel con Numbers o Excel mientras la aplicación lo está usando. Cerrad o sincronizad un dispositivo antes de pasar al otro.
 - Se necesita Internet para consultar o guardar la base compartida. La app puede recordar su interfaz sin conexión, pero no promete edición offline ni sincronización aplazada.
 - Los adjuntos se suben a Dropbox con un nombre único y quedan referenciados en la hoja `Adjuntos`. Si el guardado del libro se rechaza, la app limpia el archivo sin vincular cuando puede confirmar que no se guardó.
