@@ -7,7 +7,9 @@ const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 let state = { clients: [], locations: [], tools: [], movements: [], summary: {}, import_notes: [] };
 let currentPage = 'dashboard';
 let inventoryFilters = { query: '', location: '', tracking: 'all', status: 'active' };
+let locationFilters = { query: '', status: 'all' };
 let clientFilters = { query: '', status: 'all' };
+let locationRowTouchStart = null;
 let locationClientTouchStart = null;
 let movementQuery = '';
 let startupAlertHandled = false;
@@ -265,6 +267,7 @@ function renderPage() {
   else if (currentPage === 'queries') root.innerHTML = renderQueries();
   else if (currentPage === 'settings') root.innerHTML = renderSettings();
   if (currentPage === 'inventory') renderInventoryRows();
+  if (currentPage === 'locations') renderLocationRows();
   if (currentPage === 'clients') renderClientRows();
   if (currentPage === 'movements') renderMovementRows();
   hydrateDropboxLinks(root);
@@ -692,25 +695,55 @@ function clientAction(id, active) {
   }).catch(error => toast(error.message, 'error'));
 }
 
+function locationTypeOrder(kind) { return ({ almacen:0, taller:1, obra:2, otro:3 })[kind] ?? 4; }
+function sortLocationsForDisplay(locations) {
+  return [...locations].sort((a, b) => locationTypeOrder(a.kind) - locationTypeOrder(b.kind)
+    || Number(b.active) - Number(a.active) || String(a.name).localeCompare(String(b.name), 'es'));
+}
 function renderLocations() {
   const actions = `<button class="button button-primary" data-action="create-location" type="button">＋ Nueva localización</button>`;
-  const cards = state.locations.map(loc => {
-    const counts = locationCounts(loc.id);
-    const badge = loc.active ? `<span class="status-chip active">Activa</span>` : `<span class="status-chip inactive">Inactiva</span>`;
-    return `<article class="location-card ${loc.active ? '' : 'inactive'}">
-      <div class="location-card-top"><span class="location-icon"><svg viewBox="0 0 24 24"><path d="M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg></span>${badge}</div>
-      <h2 class="location-name">${escapeHtml(loc.name)}</h2><div class="location-type">${escapeHtml(kindLabel(loc.kind))}</div>
-      ${loc.notes ? `<div class="cell-secondary" style="white-space:normal;margin-top:7px">${escapeHtml(loc.notes)}</div>` : ''}
-      ${loc.client_id || loc.client_name || loc.client_tax_id ? `<div class="location-client-summary"><span>CLIENTE ASOCIADO${loc.client_active === false ? ' · INACTIVO' : ''}</span><strong>${escapeHtml(loc.client_name || 'Cliente')}</strong><small>CIF/NIF · ${escapeHtml(loc.client_tax_id || 'No indicado')}</small></div>` : ''}
-      <div class="location-metrics"><div><strong>${counts.individual}</strong><span>Máquinas</span></div><div><strong>${formatNumber(counts.quantity)}</strong><span>Unidades agrupadas</span></div></div>
-      <div class="location-card-actions"><button class="button button-quiet button-small" data-action="edit-location" data-id="${loc.id}" type="button">Editar</button>
-        ${loc.active ? `<button class="button button-quiet button-small" data-action="deactivate-location" data-id="${loc.id}" type="button">Desactivar</button>` : `<button class="button button-secondary button-small" data-action="reactivate-location" data-id="${loc.id}" type="button">Reactivar</button>`}
-      </div>
-    </article>`;
-  }).join('');
   return `${header(...PAGE_INFO.locations, actions)}
-    <div class="callout"><strong>Una sola lista para todos los lugares.</strong> Las obras y el taller se archivan al desactivarlos, pero su historial se conserva. Para desactivar un lugar primero hay que trasladar las máquinas y el stock que aún tenga.</div>
-    <div class="location-grid">${cards || '<div class="panel empty-state"><strong>Aún no hay localizaciones</strong><p>Añade un almacén, taller u obra para empezar.</p></div>'}</div>`;
+    <section class="panel">
+      <div class="list-toolbar">
+        <div class="search-field"><svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.5 4.5"/></svg><input id="locationSearch" type="search" value="${escapeHtml(locationFilters.query)}" placeholder="Buscar localización, cliente o CIF/NIF…" aria-label="Buscar localizaciones"></div>
+        <select class="filter-select" id="locationStatusFilter" aria-label="Filtrar localizaciones por estado"><option value="all" ${locationFilters.status==='all'?'selected':''}>Todos los estados</option><option value="active" ${locationFilters.status==='active'?'selected':''}>Activas</option><option value="inactive" ${locationFilters.status==='inactive'?'selected':''}>Inactivas</option></select>
+        <span id="locationCount" class="list-count"></span>
+      </div>
+      <div class="table-wrap"><table class="locations-table"><thead><tr><th>Localización</th><th>Tipo</th><th>Cliente</th><th>Contenido actual</th><th>Estado</th><th>Acciones</th></tr></thead><tbody id="locationRows"></tbody></table></div>
+    </section>
+    <p class="muted location-list-help">Orden: Almacén, Taller, Obras y otros. Doble clic sobre una fila para ver el contenido actual; en móvil o tablet, toca una vez. Editar y desactivar están en Acciones.</p>`;
+}
+function renderLocationRows() {
+  const tbody = $('#locationRows');
+  if (!tbody) return;
+  const q = normalize(locationFilters.query);
+  const filtered = sortLocationsForDisplay(state.locations).filter(loc => {
+    const textMatch = !q || normalize([loc.name, kindLabel(loc.kind), loc.client_name, loc.client_tax_id, loc.notes].join(' ')).includes(q);
+    const statusMatch = locationFilters.status === 'all' || (locationFilters.status === 'active' ? loc.active : !loc.active);
+    return textMatch && statusMatch;
+  });
+  const count = $('#locationCount');
+  if (count) count.textContent = `${filtered.length} ${filtered.length === 1 ? 'localización' : 'localizaciones'}`;
+  if (!filtered.length) {
+    tbody.innerHTML = `<tr><td colspan="6"><div class="empty-state"><div class="empty-mark">⌕</div><strong>${q ? 'No hay resultados' : 'Aún no hay localizaciones'}</strong><p>${q ? 'Prueba otra búsqueda o estado.' : 'Añade un almacén, taller u obra para empezar.'}</p></div></td></tr>`;
+    return;
+  }
+  tbody.innerHTML = filtered.map(loc => {
+    const counts = locationCounts(loc.id);
+    const client = loc.client_name || loc.client_tax_id
+      ? `<div class="cell-primary">${escapeHtml(loc.client_name || 'Cliente')}</div><div class="cell-secondary">CIF/NIF · ${escapeHtml(loc.client_tax_id || 'No indicado')}</div>`
+      : `<span class="muted">Sin cliente</span>`;
+    const content = `<div class="cell-primary">${counts.individual} ${counts.individual === 1 ? 'máquina' : 'máquinas'}</div><div class="cell-secondary">${formatNumber(counts.quantity)} unidades agrupadas</div>`;
+    const status = `<span class="status-chip ${loc.active ? 'active' : 'inactive'}">${loc.active ? 'Activa' : 'Inactiva'}</span>`;
+    const actions = `<button class="row-link" data-action="edit-location" data-id="${loc.id}" type="button">Editar</button>${loc.active
+      ? `<button class="row-link danger" data-action="deactivate-location" data-id="${loc.id}" type="button">Desactivar</button>`
+      : `<button class="row-link" data-action="reactivate-location" data-id="${loc.id}" type="button">Reactivar</button>`}`;
+    return `<tr class="location-table-row" data-location-open data-location-id="${loc.id}" tabindex="0" role="button" title="Doble clic para consultar el contenido actual" aria-label="Ver contenido actual de ${escapeHtml(loc.name)}">
+      <td><div class="cell-primary">${escapeHtml(loc.name)}</div><div class="cell-secondary">${escapeHtml(loc.notes || '')}</div></td>
+      <td><span class="kind-chip ${loc.kind === 'obra' ? 'individual' : ''}">${escapeHtml(kindLabel(loc.kind))}</span></td>
+      <td>${client}</td><td>${content}</td><td>${status}</td><td><div class="table-actions">${actions}</div></td>
+    </tr>`;
+  }).join('');
 }
 
 function renderMovements() {
@@ -765,7 +798,7 @@ function renderQueries() {
     <div class="callout" style="margin-top:15px"><strong>Cómo se calcula:</strong> para una fecha pasada se toma el último movimiento registrado hasta ese día. En el stock por cantidad se suman las entradas y se restan las salidas de cada localización.</div>`;
 }
 
-function openModal({ title, description = '', body = '', submitText = 'Guardar', cancelText = 'Cancelar', onSubmit = null, wide = false, kicker = 'GESTIÓN', closeable = true, footerActions = '' }) {
+function openModal({ title, description = '', body = '', submitText = 'Guardar', cancelText = 'Cancelar', onSubmit = null, wide = false, fullScreen = false, kicker = 'GESTIÓN', closeable = true, footerActions = '' }) {
   const root = $('#modalRoot');
   modalCanClose = closeable;
   const formStart = onSubmit ? '<form id="modalForm" novalidate>' : '';
@@ -773,8 +806,8 @@ function openModal({ title, description = '', body = '', submitText = 'Guardar',
   const footerActionGroup = footerActions ? `<div class="modal-footer-actions">${footerActions}</div>` : '';
   const formEnd = onSubmit ? `<div class="modal-footer">${cancelButton}<button class="button button-primary" id="modalSubmit" type="submit">${escapeHtml(submitText)}</button></div></form>` : ((closeable || footerActions) ? `<div class="modal-footer ${footerActions ? 'modal-footer-custom' : ''}">${footerActionGroup}${closeable ? '<button class="button button-secondary" type="button" data-modal-close>Cerrar</button>' : ''}</div>` : '');
   const closeButton = closeable ? `<button type="button" class="modal-close" data-modal-close aria-label="Cerrar">×</button>` : '';
-  root.innerHTML = `<div class="modal-backdrop"><section class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
-    <header class="modal-header"><div><div class="modal-kicker">${escapeHtml(kicker)}</div><h2 id="modalTitle">${escapeHtml(title)}</h2>${description ? `<p>${escapeHtml(description)}</p>` : ''}</div>${closeButton}</header>
+  root.innerHTML = `<div class="modal-backdrop ${fullScreen ? 'modal-backdrop-fullscreen' : ''}"><section class="modal ${wide ? 'wide' : ''} ${fullScreen ? 'fullscreen' : ''}" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <header class="modal-header"><div><div class="modal-kicker">${escapeHtml(kicker)}</div><h2 id="modalTitle">${escapeHtml(title)}</h2>${description ? `<p id="modalDescription">${escapeHtml(description)}</p>` : ''}</div>${closeButton}</header>
     ${formStart}<div class="modal-body"><div id="modalError" class="modal-error hidden"></div>${body}</div>${formEnd}
   </section></div>`;
   document.body.classList.add('modal-root-open');
@@ -1055,6 +1088,62 @@ function openLocationModal(id = null) {
     await postAction(loc ? 'update_location' : 'add_location', data);
     return loc ? 'Localización actualizada.' : 'Localización añadida.';
   }});
+}
+function renderLocationCurrentInventory(result) {
+  const rows = [...(result.results || [])].sort((a, b) => normalize(a.name).localeCompare(normalize(b.name), 'es') || String(a.code || '').localeCompare(String(b.code || ''), 'es'));
+  const individualCount = rows.filter(item => item.tracking_type === 'individual').length;
+  const groupedByUnit = new Map();
+  rows.filter(item => item.tracking_type === 'cantidad').forEach(item => {
+    const unit = item.unit || 'unidades';
+    groupedByUnit.set(unit, (groupedByUnit.get(unit) || 0) + Number(item.quantity || 0));
+  });
+  const groupedSummary = [...groupedByUnit].map(([unit, quantity]) => `${formatNumber(quantity)} ${unit}`).join(' · ') || '0 unidades';
+  const summary = `<div class="location-current-overview"><span class="status-chip active">Situación actual</span><span>${rows.length} ${rows.length === 1 ? 'referencia' : 'referencias'}</span><span>${individualCount} ${individualCount === 1 ? 'máquina individual' : 'máquinas individuales'}</span><span>Stock agrupado: ${escapeHtml(groupedSummary)}</span></div>`;
+  if (!rows.length) return `${summary}<div class="empty-state location-current-empty"><div class="empty-mark">⌕</div><strong>No consta material actualmente en esta localización</strong><p>La vista refleja el contenido actual; no muestra el historial de movimientos.</p></div>`;
+  const htmlRows = rows.map(item => {
+    const details = [item.category, [item.brand, item.model].filter(Boolean).join(' '), item.serial ? `Serie ${item.serial}` : ''].filter(Boolean).join(' · ');
+    const individual = item.tracking_type === 'individual';
+    return `<tr>
+      <td><div class="mono">${escapeHtml(item.code || '—')}</div></td>
+      <td><div class="cell-primary">${escapeHtml(item.name)}</div><div class="cell-secondary location-current-details">${escapeHtml(details || (individual ? 'Herramienta individual' : 'Artículo por cantidad'))}</div></td>
+      <td>${individual ? 'Individual' : 'Por cantidad'}</td>
+      <td><strong>${individual ? '1 ud.' : `${formatNumber(item.quantity)} ${escapeHtml(item.unit || 'unidades')}`}</strong></td>
+      <td>${escapeHtml(item.responsible || '—')}</td><td>${item.due_date ? formatDate(item.due_date) : '—'}</td>
+    </tr>`;
+  }).join('');
+  return `${summary}<div class="table-wrap location-current-table-wrap"><table class="location-current-table"><thead><tr><th>Código</th><th>Herramienta / material</th><th>Control</th><th>Cantidad actual</th><th>Responsable</th><th>Devolución prevista</th></tr></thead><tbody>${htmlRows}</tbody></table></div><p class="muted location-current-note">Consulta actualizada al abrir. No se muestra el historial de movimientos.</p>`;
+}
+async function openLocationContents(id) {
+  const location = getLocation(id);
+  if (!location) return;
+  const description = [kindLabel(location.kind), location.client_name ? `${location.client_name}${location.client_tax_id ? ` · CIF/NIF ${location.client_tax_id}` : ''}` : ''].filter(Boolean).join(' · ');
+  openModal({
+    title:location.name, description, kicker:'CONTENIDO ACTUAL', wide:true, fullScreen:true,
+    body:`<div id="locationCurrentContents" class="location-current-root location-current-loading"><span class="spinner"></span><span>Cargando el contenido actual de Dropbox…</span></div>`,
+  });
+  const modal = $('#modalRoot .modal');
+  if (!modal) return;
+  modal.dataset.locationInventoryId = String(location.id);
+  try {
+    const result = await postAction('query_location', { location_id:location.id, date:todayISO() });
+    const currentState = window.ObraStore.getState();
+    if (currentState) {
+      state = currentState;
+      if (currentPage === 'locations') renderPage();
+    }
+    if (!$('#modalRoot .modal') || $('#modalRoot .modal').dataset.locationInventoryId !== String(location.id)) return;
+    const liveLocation = getLocation(location.id) || location;
+    $('#modalTitle').textContent = liveLocation.name;
+    const liveDescription = [kindLabel(liveLocation.kind), liveLocation.client_name ? `${liveLocation.client_name}${liveLocation.client_tax_id ? ` · CIF/NIF ${liveLocation.client_tax_id}` : ''}` : ''].filter(Boolean).join(' · ');
+    const descriptionNode = $('#modalDescription');
+    if (descriptionNode) descriptionNode.textContent = liveDescription;
+    const content = $('#locationCurrentContents');
+    if (content) { content.classList.remove('location-current-loading'); content.innerHTML = renderLocationCurrentInventory(result); }
+  } catch (error) {
+    if ($('#modalRoot .modal')?.dataset.locationInventoryId !== String(location.id)) return;
+    const content = $('#locationCurrentContents');
+    if (content) { content.classList.remove('location-current-loading'); content.innerHTML = `<div class="modal-error">${escapeHtml(error.message || 'No se pudo consultar la localización.')}</div>`; }
+  }
 }
 function openAssignmentModal(selectedId = '') {
   const choices = state.tools.filter(t => t.active && t.tracking_type === 'individual');
@@ -1396,6 +1485,27 @@ $('#pageRoot').addEventListener('click', event => {
   const button = event.target.closest('[data-action]');
   if (button) handleAction(button.dataset.action, button.dataset.id || button.dataset.theme || '').catch(error => toast(error.message, 'error'));
 });
+$('#pageRoot').addEventListener('pointerdown', event => {
+  const row = event.target.closest('[data-location-open]');
+  locationRowTouchStart = row && event.pointerType === 'touch' && !event.target.closest('button')
+    ? { id:row.dataset.locationId || '', pointerId:event.pointerId, x:event.clientX, y:event.clientY }
+    : null;
+});
+$('#pageRoot').addEventListener('pointerup', event => {
+  const start = locationRowTouchStart;
+  locationRowTouchStart = null;
+  const row = event.target.closest('[data-location-open]');
+  const stayedInPlace = start && Math.hypot(event.clientX - start.x, event.clientY - start.y) < 12;
+  if (row && event.pointerType === 'touch' && !event.target.closest('button') && start && event.pointerId === start.pointerId && stayedInPlace && row.dataset.locationId === start.id) {
+    event.preventDefault();
+    openLocationContents(row.dataset.locationId).catch(error => toast(error.message || 'No se pudo abrir la localización.', 'error'));
+  }
+});
+$('#pageRoot').addEventListener('pointercancel', () => { locationRowTouchStart = null; });
+$('#pageRoot').addEventListener('dblclick', event => {
+  const row = event.target.closest('[data-location-open]');
+  if (row && !event.target.closest('button')) openLocationContents(row.dataset.locationId).catch(error => toast(error.message || 'No se pudo abrir la localización.', 'error'));
+});
 $('#modalRoot').addEventListener('click', event => {
   if (modalCanClose && (event.target.closest('[data-modal-close]') || event.target.classList.contains('modal-backdrop'))) {
     closeModal(); return;
@@ -1419,6 +1529,12 @@ document.addEventListener('keydown', event => {
   if (clientChoice && (event.key === 'Enter' || event.key === ' ')) {
     event.preventDefault();
     selectLocationClient(clientChoice.dataset.clientId || '');
+    return;
+  }
+  const locationRow = event.target.closest?.('[data-location-open]');
+  if (!$('#modalRoot .modal-backdrop') && locationRow && !event.target.closest('button') && (event.key === 'Enter' || event.key === ' ')) {
+    event.preventDefault();
+    openLocationContents(locationRow.dataset.locationId || '').catch(error => toast(error.message || 'No se pudo abrir la localización.', 'error'));
     return;
   }
   if (event.target.id === 'locationClientSearch' && event.key === 'Enter') event.preventDefault();
@@ -1445,6 +1561,7 @@ $('#backupBtn').addEventListener('click', openBackup);
 $('#lockBtn').addEventListener('click', lockLocalApp);
 $('#pageRoot').addEventListener('input', event => {
   if (event.target.id === 'inventorySearch') { inventoryFilters.query = event.target.value; renderInventoryRows(); }
+  if (event.target.id === 'locationSearch') { locationFilters.query = event.target.value; renderLocationRows(); }
   if (event.target.id === 'clientSearch') { clientFilters.query = event.target.value; renderClientRows(); }
   if (event.target.id === 'movementSearch') { movementQuery = event.target.value; renderMovementRows(); }
 });
@@ -1452,6 +1569,7 @@ $('#pageRoot').addEventListener('change', event => {
   if (event.target.id === 'inventoryLocation') { inventoryFilters.location = event.target.value; renderInventoryRows(); }
   if (event.target.id === 'inventoryTracking') { inventoryFilters.tracking = event.target.value; renderInventoryRows(); }
   if (event.target.id === 'inventoryStatus') { inventoryFilters.status = event.target.value; renderInventoryRows(); }
+  if (event.target.id === 'locationStatusFilter') { locationFilters.status = event.target.value; renderLocationRows(); }
   if (event.target.id === 'clientStatusFilter') { clientFilters.status = event.target.value; renderClientRows(); }
 });
 $('#modalRoot').addEventListener('input', event => {

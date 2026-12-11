@@ -1,6 +1,13 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # Registro de cambios de ObraStock PWA
 
+## 0.4.12 · 11 de diciembre de 2026
+
+- La página Localizaciones sustituye las tarjetas por una tabla con búsqueda y filtro de estado; ordena primero Almacén, después Taller y luego Obras y otros lugares.
+- Doble clic en ordenador o un toque en móvil/tablet abre una ventana casi a pantalla completa con el contenido actual de la localización, sincronizado al abrir y sin mostrar movimientos históricos.
+- La tabla mantiene las acciones de edición y desactivación/reactivación; la vista de contenido muestra herramientas individuales, existencias agrupadas, responsables y devoluciones previstas.
+- No cambia el formato de datos introducido en 0.4.11.
+
 ## 0.4.11 · 9 de diciembre de 2026
 
 - Añadida una cartera de clientes con razón social/nombre, CIF/NIF, dirección, código postal, municipio, provincia, teléfono, email, contacto y observaciones; permite buscar, crear, editar, desactivar y reactivar.

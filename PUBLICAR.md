@@ -4,11 +4,11 @@
 
 Este paquete es una web estática: no requiere servidor de aplicación, Python ni base de datos. Se puede guardar en un repositorio **público** (por ejemplo, GitHub) y activar GitHub Pages. Publica el contenido de esta carpeta como sitio; conserva las rutas relativas, `vendor/`, iconos, `manifest.webmanifest` y `sw.js`.
 
-### Actualizar una instalación publicada a 0.4.11
+### Actualizar una instalación publicada a 0.4.12
 
 Si GitHub Pages y Dropbox ya están configurados, no vuelvas a configurar OAuth ni cambies la App Key. Reemplaza en el repositorio los archivos actualizados del paquete (`index.html`, `app.js`, `storage.js`, `style.css`, `settings.css`, `sw.js`, `README.md`, `LEEME.md`, `PUBLICAR.md`, `CHANGELOG.md` y las pruebas de `tests/`) conservando sus rutas, y confirma los cambios en la rama/carpeta que publica Pages. Después de que termine el despliegue, recarga la PWA; si aún muestra la versión anterior, ciérrala y vuelve a abrirla para que el nuevo service worker cambie la caché.
 
-Al guardar por primera vez, ObraStock añadirá al libro XLSX existente la hoja `Clientes` y las columnas opcionales de cliente en `Localizaciones`; conserva las hojas y filas actuales. Como siempre, haz primero una copia de seguridad del libro y no lo edites a la vez desde Numbers/Excel y ObraStock.
+La versión 0.4.12 no cambia el formato de datos de la 0.4.11; conserva la hoja `Clientes` y las asociaciones existentes. Como siempre, haz una copia de seguridad antes de cambios de datos y no edites el XLSX a la vez desde Numbers/Excel y ObraStock.
 
 **Licencia del proyecto:** el código de ObraStock se ofrece bajo `AGPL-3.0-or-later`. El paquete incluye el texto oficial en `LICENSE`, el aviso en `COPYRIGHT` y una página `source.html` enlazada desde la interfaz. La licencia de SheetJS que está en `vendor/` sigue siendo Apache 2.0 y conserva su aviso independiente. La AGPL cubre el software, no el inventario privado, los adjuntos ni los tokens de Dropbox.
 
