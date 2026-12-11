@@ -10,7 +10,8 @@
   const XLSX = window.XLSX;
   const HEADERS = {
     Control: ['clave', 'valor'],
-    Localizaciones: ['location_id', 'name', 'kind', 'active', 'notes', 'created_at'],
+    Clientes: ['client_id', 'name', 'tax_id', 'address', 'postal_code', 'municipality', 'province', 'phone', 'email', 'contact_person', 'notes', 'active', 'created_at'],
+    Localizaciones: ['location_id', 'name', 'kind', 'active', 'notes', 'created_at', 'client_id', 'client_name', 'client_tax_id'],
     Herramientas: ['tool_id', 'code', 'tracking_type', 'name', 'category', 'brand', 'model', 'serial', 'manufacture_date', 'purchase_date', 'expiry_date', 'expiry_ignored', 'attributes_json', 'notes', 'unit', 'minimum_stock', 'active', 'deactivated_at', 'deactivation_reason', 'source_file'],
     Movimientos: ['movement_id', 'tool_id', 'effective_date', 'movement_type', 'from_location_id', 'to_location_id', 'quantity', 'responsible', 'due_date', 'notes', 'created_at'],
     Adjuntos: ['attachment_id', 'tool_id', 'kind', 'slot', 'dropbox_path', 'name', 'mime_type', 'size_bytes', 'created_at'],
@@ -360,6 +361,7 @@
     return result;
   }
   function sameName(a, b) { return clean(a).toLocaleLowerCase('es') === clean(b).toLocaleLowerCase('es'); }
+  function taxIdKey(value) { return clean(value, 60).toLocaleUpperCase('es').replaceAll(' ', '').replaceAll('-', '').replaceAll('.', ''); }
   function highestId(rows, key) { return rows.reduce((n, row) => Math.max(n, number(row[key], 0)), 0) + 1; }
   function asId(value, message) {
     const n = Number(value);
@@ -378,6 +380,17 @@
     if (!row) throw new Error('No encuentro esa localización.');
     if (active && !yes(row.active)) throw new Error('Esa localización está inactiva; elige una localización activa.');
     return row;
+  }
+  function ensureClient(doc, value) {
+    const id = asId(value, 'Selecciona un cliente válido.');
+    const row = (doc.clients || []).find(c => Number(c.client_id) === id);
+    if (!row) throw new Error('No encuentro ese cliente.');
+    return row;
+  }
+  function clientSnapshot(doc, value) {
+    if (value === null || value === undefined || value === '') return { client_id: null, client_name: '', client_tax_id: '' };
+    const client = ensureClient(doc, value);
+    return { client_id: Number(client.client_id), client_name: client.name || '', client_tax_id: client.tax_id || '' };
   }
   function latestMovement(doc, toolId) {
     return doc.movements.filter(m => Number(m.tool_id) === Number(toolId)).sort((a, b) => String(b.effective_date).localeCompare(String(a.effective_date)) || Number(b.movement_id) - Number(a.movement_id))[0] || null;
@@ -411,8 +424,25 @@
   }
   function movementName(doc, id) { return doc.locations.find(l => Number(l.location_id) === Number(id))?.name || ''; }
   function getState(doc, workbookPath) {
+    const clients = [...(doc.clients || [])]
+      .sort((a, b) => Number(yes(b.active)) - Number(yes(a.active)) || String(a.name).localeCompare(String(b.name), 'es'))
+      .map(c => ({
+        id: Number(c.client_id), name: c.name || '', tax_id: c.tax_id || '', address: c.address || '',
+        postal_code: c.postal_code || '', municipality: c.municipality || '', province: c.province || '',
+        phone: c.phone || '', email: c.email || '', contact_person: c.contact_person || '',
+        notes: c.notes || '', active: yes(c.active),
+      }));
+    const clientById = new Map(clients.map(c => [c.id, c]));
     const locations = [...doc.locations].sort((a, b) => Number(yes(b.active)) - Number(yes(a.active)) || String(a.kind).localeCompare(String(b.kind)) || String(a.name).localeCompare(String(b.name), 'es'))
-      .map(l => ({ id: Number(l.location_id), name: l.name, kind: l.kind, active: yes(l.active), notes: l.notes || '' }));
+      .map(l => {
+        const clientId = idValue(l.client_id);
+        const client = clientId === null ? null : clientById.get(clientId);
+        return {
+          id: Number(l.location_id), name: l.name, kind: l.kind, active: yes(l.active), notes: l.notes || '',
+          client_id: clientId, client_name: client?.name || l.client_name || '', client_tax_id: client?.tax_id || l.client_tax_id || '',
+          client_active: client ? client.active : null,
+        };
+      });
     const attachmentsByTool = new Map();
     for (const a of doc.attachments) {
       const key = String(a.tool_id);
@@ -472,7 +502,7 @@
     let notes = safeJson(doc.control.import_notes || '[]', []);
     if (!Array.isArray(notes)) notes = [];
     return {
-      locations, tools, movements,
+      clients, locations, tools, movements,
       summary: {
         individual_count: activeIndividuals.length,
         quantity_total: Math.round(activeQuantities.reduce((sum, t) => sum + t.total_stock, 0) * 10000) / 10000,
@@ -483,28 +513,29 @@
         expired_count: tools.filter(t => t.expired).length,
       },
       import_notes: notes,
-      server: { version: '0.4.10', database_file: workbookPath.split('/').pop() || 'Modelo_inventario.xlsx' },
+      server: { version: '0.4.11', database_file: workbookPath.split('/').pop() || 'Modelo_inventario.xlsx' },
     };
   }
 
   function emptyDoc() {
     return {
       control: {
-        formato: 'ObraStock-XLSX-DB', schema_version: '1.0',
+        formato: 'ObraStock-XLSX-DB', schema_version: '1.1',
         ultima_modificacion_utc: isoNow(), revision: 'inicial', import_notes: '[]',
       },
-      locations: [], tools: [], movements: [], attachments: [],
+      clients: [], locations: [], tools: [], movements: [], attachments: [],
     };
   }
-  function rowsToObjects(sheet, headers) {
+  function rowsToObjects(sheet, headers, optionalHeaders = []) {
     if (!sheet) throw new Error('El libro no contiene una de las hojas necesarias. Comprueba que sea la plantilla ObraStock.');
     const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: '', blankrows: false });
     const actual = (rows[0] || []).map(v => String(v ?? '').trim());
-    for (const header of headers) if (!actual.includes(header)) throw new Error(`La hoja «${sheet['!name'] || ''}» no incluye la columna «${header}». Usa la plantilla ObraStock.`);
+    const optional = new Set(optionalHeaders);
+    for (const header of headers) if (!actual.includes(header) && !optional.has(header)) throw new Error(`La hoja «${sheet['!name'] || ''}» no incluye la columna «${header}». Usa la plantilla ObraStock.`);
     const positions = Object.fromEntries(headers.map(h => [h, actual.indexOf(h)]));
     return rows.slice(1).filter(row => row.some(v => v !== '' && v !== null && v !== undefined)).map(row => {
       const out = {};
-      for (const key of headers) out[key] = row[positions[key]] ?? '';
+      for (const key of headers) out[key] = positions[key] < 0 ? '' : row[positions[key]] ?? '';
       return out;
     });
   }
@@ -518,9 +549,16 @@
     if (control.formato && control.formato !== 'ObraStock-XLSX-DB') throw new Error('Este archivo Excel no está preparado para la base de datos de ObraStock.');
     return {
       control: { ...emptyDoc().control, ...control },
-      locations: rowsToObjects(wb.Sheets.Localizaciones, HEADERS.Localizaciones).map(r => ({
+      clients: (wb.Sheets.Clientes ? rowsToObjects(wb.Sheets.Clientes, HEADERS.Clientes) : []).map(r => ({
+        client_id: Number(r.client_id), name: String(r.name || ''), tax_id: String(r.tax_id || ''),
+        address: String(r.address || ''), postal_code: String(r.postal_code || ''), municipality: String(r.municipality || ''),
+        province: String(r.province || ''), phone: String(r.phone || ''), email: String(r.email || ''),
+        contact_person: String(r.contact_person || ''), notes: String(r.notes || ''), active: yes(r.active), created_at: String(r.created_at || ''),
+      })).filter(r => r.client_id > 0),
+      locations: rowsToObjects(wb.Sheets.Localizaciones, HEADERS.Localizaciones, ['client_id', 'client_name', 'client_tax_id']).map(r => ({
         location_id: Number(r.location_id), name: String(r.name || ''), kind: String(r.kind || 'otro'),
         active: yes(r.active), notes: String(r.notes || ''), created_at: String(r.created_at || ''),
+        client_id: idValue(r.client_id), client_name: String(r.client_name || ''), client_tax_id: String(r.client_tax_id || ''),
       })).filter(r => r.location_id > 0),
       tools: rowsToObjects(wb.Sheets.Herramientas, HEADERS.Herramientas).map(r => ({
         tool_id: Number(r.tool_id), code: String(r.code || ''), tracking_type: String(r.tracking_type || 'individual'),
@@ -544,7 +582,7 @@
     };
   }
   function serializeWorkbook(doc) {
-    const control = { ...doc.control, formato: 'ObraStock-XLSX-DB', schema_version: '1.0', ultima_modificacion_utc: isoNow() };
+    const control = { ...doc.control, formato: 'ObraStock-XLSX-DB', schema_version: '1.1', ultima_modificacion_utc: isoNow() };
     const wb = XLSX.utils.book_new();
     const add = (name, headers, objects) => {
       const rows = [headers, ...objects.map(o => headers.map(h => o[h] ?? ''))];
@@ -556,6 +594,7 @@
       XLSX.utils.book_append_sheet(wb, ws, name);
     };
     add('Control', HEADERS.Control, Object.entries(control).map(([clave, valor]) => ({ clave, valor: typeof valor === 'string' ? valor : JSON.stringify(valor) })));
+    add('Clientes', HEADERS.Clientes, doc.clients || []);
     add('Localizaciones', HEADERS.Localizaciones, doc.locations);
     add('Herramientas', HEADERS.Herramientas, doc.tools);
     add('Movimientos', HEADERS.Movimientos, doc.movements);
@@ -581,6 +620,29 @@
     return { location: loc.name, date: day, results: result };
   }
 
+  function clientInputData(data, current = {}) {
+    const read = (key, limit) => clean(Object.hasOwn(data, key) ? data[key] : current[key], limit);
+    const fields = {
+      name: read('name', 180), tax_id: read('tax_id', 40), address: read('address', 300),
+      postal_code: read('postal_code', 20), municipality: read('municipality', 120), province: read('province', 120),
+      phone: read('phone', 60), email: read('email', 254), contact_person: read('contact_person', 160), notes: read('notes', 2000),
+    };
+    if (!fields.name) throw new Error('Escribe la razón social o el nombre del cliente.');
+    if (fields.email) {
+      const at = fields.email.indexOf('@'), dot = fields.email.lastIndexOf('.');
+      if (at <= 0 || at !== fields.email.lastIndexOf('@') || dot <= at + 1 || dot === fields.email.length - 1 || fields.email.includes(' ')) {
+        throw new Error('Comprueba el formato del email del cliente.');
+      }
+    }
+    return fields;
+  }
+  function ensureUniqueClientTaxId(doc, taxId, exceptId = null) {
+    const key = taxIdKey(taxId);
+    if (key && (doc.clients || []).some(c => Number(c.client_id) !== Number(exceptId) && taxIdKey(c.tax_id) === key)) {
+      throw new Error(`Ya existe un cliente con el CIF/NIF ${clean(taxId, 40)}.`);
+    }
+  }
+
   function mutateDoc(doc, action, data = {}) {
     if (action === 'state') return { result: getState(doc, prefs.workbookPath), changed: false };
     if (action === 'query_location') return { result: queryLocation(doc, data), changed: false };
@@ -599,13 +661,40 @@
       doc.attachments = doc.attachments.filter(a => a !== old);
       return { result: { ok: true, removed_path: old?.dropbox_path || '' }, changed: !!old };
     }
+    if (action === 'add_client') {
+      const fields = clientInputData(data);
+      ensureUniqueClientTaxId(doc, fields.tax_id);
+      const id = highestId(doc.clients || [], 'client_id');
+      doc.clients ||= [];
+      doc.clients.push({ client_id: id, ...fields, active: true, created_at: isoNow() });
+      return { result: { id }, changed: true };
+    }
+    if (action === 'update_client') {
+      const client = ensureClient(doc, data.id);
+      const fields = clientInputData(data, client);
+      ensureUniqueClientTaxId(doc, fields.tax_id, client.client_id);
+      Object.assign(client, fields);
+      for (const location of doc.locations) {
+        if (Number(location.client_id) === Number(client.client_id)) {
+          location.client_name = client.name;
+          location.client_tax_id = client.tax_id;
+        }
+      }
+      return { result: { ok: true }, changed: true };
+    }
+    if (action === 'set_client_active') {
+      const client = ensureClient(doc, data.id);
+      client.active = yes(data.active);
+      return { result: { ok: true }, changed: true };
+    }
     if (action === 'add_location') {
       const name = clean(data.name, 140), kind = clean(data.kind, 20);
       if (!name) throw new Error('Escribe el nombre de la localización.');
       if (!['almacen', 'taller', 'obra', 'otro'].includes(kind)) throw new Error('Elige un tipo de localización válido.');
       if (doc.locations.some(l => sameName(l.name, name))) throw new Error('Ya existe una localización con ese nombre.');
       const id = highestId(doc.locations, 'location_id');
-      doc.locations.push({ location_id: id, name, kind, active: true, notes: clean(data.notes, 1000), created_at: isoNow() });
+      const client = clientSnapshot(doc, data.client_id);
+      doc.locations.push({ location_id: id, name, kind, active: true, notes: clean(data.notes, 1000), created_at: isoNow(), ...client });
       return { result: { id }, changed: true };
     }
     if (action === 'update_location') {
@@ -613,7 +702,10 @@
       if (!name) throw new Error('Escribe el nombre de la localización.');
       if (!['almacen', 'taller', 'obra', 'otro'].includes(kind)) throw new Error('Elige un tipo de localización válido.');
       if (doc.locations.some(l => Number(l.location_id) !== Number(loc.location_id) && sameName(l.name, name))) throw new Error('Ya existe una localización con ese nombre.');
-      Object.assign(loc, { name, kind, notes: clean(data.notes, 1000) });
+      const client = Object.hasOwn(data, 'client_id') ? clientSnapshot(doc, data.client_id) : {
+        client_id: idValue(loc.client_id), client_name: loc.client_name || '', client_tax_id: loc.client_tax_id || '',
+      };
+      Object.assign(loc, { name, kind, notes: clean(data.notes, 1000), ...client });
       return { result: { ok: true }, changed: true };
     }
     if (action === 'set_location_active') {

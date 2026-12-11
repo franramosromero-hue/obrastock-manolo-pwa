@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
-const CACHE_NAME = 'obrastock-pwa-v0.4.10';
+const CACHE_NAME = 'obrastock-pwa-v0.4.11';
 const APP_ROOT = new URL('./', self.location.href);
 const APP_FILES = [
   './', './index.html', './style.css', './settings.css', './app.js', './storage.js', './manifest.webmanifest',

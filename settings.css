@@ -110,7 +110,14 @@ html[data-theme="light"] .theme-choice{background:#f4f8f9}
 html[data-theme="light"] .form-field input[type="file"]{background:#f5f9fa;color:#4a626c}
 html[data-theme="light"] .form-field input[type="file"]::file-selector-button{background:#e6eef1;border-color:#c4d2d8;color:#314953}
 html[data-theme="light"] .form-field input[type="file"]::file-selector-button:hover{background:#d9e6ea}
+html[data-theme="light"] .location-client-summary{background:rgba(22,139,120,.045);border-color:rgba(22,139,120,.2)}
+html[data-theme="light"] .location-client-summary span{color:#287b6e}
+html[data-theme="light"] .location-client-summary strong{color:#263e47}
+html[data-theme="light"] .location-client-summary small{color:#5c747d}
+html[data-theme="light"] .client-picker-selection{background:#f5f9fa}
+html[data-theme="light"] .client-picker-current-details small,html[data-theme="light"] .client-picker-empty-selection{color:#627781}
+html[data-theme="light"] .client-picker-table th{background:#f7fafb}
 
-@media(max-width:900px){.nav-list{grid-template-columns:repeat(6,minmax(0,1fr))}}
+@media(max-width:900px){.nav-list{grid-template-columns:repeat(7,minmax(0,1fr))}}
 @media(max-width:700px){.settings-grid{grid-template-columns:1fr}.settings-card-wide{grid-column:auto}.settings-form-footer{align-items:flex-start;flex-direction:column}.settings-actions .button{flex:1}}
 @media(max-width:560px){.settings-card{padding:14px}.theme-choices{gap:7px}.settings-actions .button{min-width:calc(50% - 6px)}}

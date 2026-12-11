@@ -1,4 +1,4 @@
-# ObraStock PWA 0.4.10 · guía rápida
+# ObraStock PWA 0.4.11 · guía rápida
 
 ## Qué cambia
 
@@ -6,7 +6,9 @@ Esta versión es una **aplicación web instalable e independiente en cada dispos
 
 - Libro activo preparado en Dropbox: `/Apps/ObraStockManolo/Modelo_inventario.xlsx`.
 - Se han importado **4 localizaciones, 20 fichas y 24 movimientos** desde una copia de la base SQLite anterior. El archivo SQLite original no se modificó.
-- Las hojas del libro son `Control`, `Localizaciones`, `Herramientas`, `Movimientos` y `Adjuntos`.
+- La página **Clientes** permite buscar, crear, editar, desactivar y reactivar clientes. Guarda razón social/nombre, CIF/NIF, dirección, código postal, municipio, provincia, teléfono, email, contacto y observaciones.
+- En los formularios de creación y edición de localizaciones puedes buscar un cliente en la tabla y vincularlo; usa doble clic en ordenador o un toque en móvil/tablet. La ficha muestra el nombre y CIF/NIF. La asociación puede cambiarse o quitarse después.
+- El libro utiliza las hojas `Control`, `Clientes`, `Localizaciones`, `Herramientas`, `Movimientos` y `Adjuntos`. Los libros antiguos siguen funcionando: las hojas y columnas nuevas se añaden en la primera escritura.
 - El programa y sus archivos estáticos no contienen el inventario. El código puede estar en un repositorio público; los datos y las autorizaciones permanecen en Dropbox y en cada navegador.
 
 ## Antes de usarla

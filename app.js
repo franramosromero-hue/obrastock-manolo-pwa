@@ -4,9 +4,11 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
-let state = { locations: [], tools: [], movements: [], summary: {}, import_notes: [] };
+let state = { clients: [], locations: [], tools: [], movements: [], summary: {}, import_notes: [] };
 let currentPage = 'dashboard';
 let inventoryFilters = { query: '', location: '', tracking: 'all', status: 'active' };
+let clientFilters = { query: '', status: 'all' };
+let locationClientTouchStart = null;
 let movementQuery = '';
 let startupAlertHandled = false;
 let accessGateOpen = false;
@@ -29,6 +31,7 @@ const PAGE_INFO = {
   dashboard: ['Resumen', 'Una vista rápida de las herramientas, las obras y los avisos pendientes.'],
   inventory: ['Inventario', 'Busca fichas, comprueba ubicaciones y registra movimientos de máquinas o stock.'],
   locations: ['Localizaciones', 'Administra almacenes, talleres y obras en una única lista.'],
+  clients: ['Clientes', 'Mantén la cartera de clientes y asígnalos a sus localizaciones.'],
   movements: ['Movimientos', 'Historial de entradas, salidas, traslados y bajas.'],
   queries: ['Consultas', 'Consulta la ubicación actual, el historial o lo que había en un lugar en una fecha concreta.'],
   settings: ['Configuración', 'Dropbox, copias de seguridad, aspecto y bloqueo local de esta instalación.'],
@@ -148,7 +151,7 @@ function applyTheme(theme) {
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', color);
   document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]')?.setAttribute('content', selected === 'light' ? 'default' : 'black-translucent');
 }
-function emptyAppState() { return { locations:[], tools:[], movements:[], summary:{}, import_notes:[] }; }
+function emptyAppState() { return { clients:[], locations:[], tools:[], movements:[], summary:{}, import_notes:[] }; }
 function showLocalUnlock() {
   if (accessGateOpen) return;
   accessGateOpen = true;
@@ -257,10 +260,12 @@ function renderPage() {
   if (currentPage === 'dashboard') root.innerHTML = renderDashboard();
   else if (currentPage === 'inventory') root.innerHTML = renderInventory();
   else if (currentPage === 'locations') root.innerHTML = renderLocations();
+  else if (currentPage === 'clients') root.innerHTML = renderClients();
   else if (currentPage === 'movements') root.innerHTML = renderMovements();
   else if (currentPage === 'queries') root.innerHTML = renderQueries();
   else if (currentPage === 'settings') root.innerHTML = renderSettings();
   if (currentPage === 'inventory') renderInventoryRows();
+  if (currentPage === 'clients') renderClientRows();
   if (currentPage === 'movements') renderMovementRows();
   hydrateDropboxLinks(root);
 }
@@ -612,6 +617,81 @@ function renderInventoryRows() {
   }).join('');
 }
 
+function renderClients() {
+  const actions = `<button class="button button-primary" data-action="create-client" type="button">＋ Nuevo cliente</button>`;
+  return `${header(...PAGE_INFO.clients, actions)}
+    <section class="panel">
+      <div class="list-toolbar">
+        <div class="search-field"><svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.5 4.5"/></svg><input id="clientSearch" type="search" value="${escapeHtml(clientFilters.query)}" placeholder="Buscar por nombre, CIF/NIF, municipio o contacto…" aria-label="Buscar clientes"></div>
+        <select class="filter-select" id="clientStatusFilter" aria-label="Filtrar clientes por estado"><option value="all" ${clientFilters.status==='all'?'selected':''}>Todos los estados</option><option value="active" ${clientFilters.status==='active'?'selected':''}>Activos</option><option value="inactive" ${clientFilters.status==='inactive'?'selected':''}>Inactivos</option></select>
+        <span id="clientCount" class="list-count"></span>
+      </div>
+      <div class="table-wrap"><table class="client-table"><thead><tr><th>Razón social / nombre</th><th>Municipio / provincia</th><th>Persona de contacto</th><th>Teléfono / email</th><th>Estado</th><th>Acciones</th></tr></thead><tbody id="clientRows"></tbody></table></div>
+    </section>
+    <p class="muted" style="margin:10px 3px 0">Desactivar un cliente lo conserva en el historial y no elimina su vínculo con las localizaciones existentes.</p>`;
+}
+function renderClientRows() {
+  const tbody = $('#clientRows');
+  if (!tbody) return;
+  const q = normalize(clientFilters.query);
+  const filtered = (state.clients || []).filter(client => {
+    const textMatch = !q || normalize([client.name, client.tax_id, client.address, client.postal_code, client.municipality, client.province, client.phone, client.email, client.contact_person, client.notes].join(' ')).includes(q);
+    const statusMatch = clientFilters.status === 'all' || (clientFilters.status === 'active' ? client.active : !client.active);
+    return textMatch && statusMatch;
+  });
+  const count = $('#clientCount');
+  if (count) count.textContent = `${filtered.length} ${filtered.length === 1 ? 'cliente' : 'clientes'}`;
+  if (!filtered.length) {
+    tbody.innerHTML = `<tr><td colspan="6"><div class="empty-state"><div class="empty-mark">⌕</div><strong>${q ? 'No hay resultados' : 'Aún no hay clientes'}</strong><p>${q ? 'Prueba otro CIF/NIF, nombre o municipio.' : 'Crea una ficha para empezar la cartera de clientes.'}</p></div></td></tr>`;
+    return;
+  }
+  tbody.innerHTML = filtered.map(client => {
+    const location = [client.municipality, client.province].filter(Boolean).join(' · ') || '—';
+    const actions = `<button class="row-link" data-action="edit-client" data-id="${client.id}" type="button">Editar</button>${client.active
+      ? `<button class="row-link danger" data-action="deactivate-client" data-id="${client.id}" type="button">Desactivar</button>`
+      : `<button class="row-link" data-action="reactivate-client" data-id="${client.id}" type="button">Reactivar</button>`}`;
+    return `<tr>
+      <td><div class="cell-primary">${escapeHtml(client.name)}</div><div class="cell-secondary">${client.tax_id ? `CIF/NIF · ${escapeHtml(client.tax_id)}` : 'Sin CIF/NIF'}</div></td>
+      <td>${escapeHtml(location)}<div class="cell-secondary">${escapeHtml([client.postal_code, client.address].filter(Boolean).join(' · ') || '')}</div></td>
+      <td>${escapeHtml(client.contact_person || '—')}</td>
+      <td>${client.phone ? `<div class="cell-primary">${escapeHtml(client.phone)}</div>` : ''}<div class="cell-secondary">${client.email ? escapeHtml(client.email) : '—'}</div></td>
+      <td><span class="status-chip ${client.active ? 'active' : 'inactive'}">${client.active ? 'Activo' : 'Inactivo'}</span></td>
+      <td><div class="table-actions">${actions}</div></td>
+    </tr>`;
+  }).join('');
+}
+function openClientModal(id = null) {
+  const client = id ? (state.clients || []).find(row => String(row.id) === String(id)) : null;
+  if (id && !client) { toast('No encuentro ese cliente.', 'error'); return; }
+  const body = `<div class="form-grid">
+    ${field('Razón social / nombre', 'name', client?.name || '', { full:true, required:true, placeholder:'Nombre de la empresa o de la persona' })}
+    ${field('CIF / NIF', 'tax_id', client?.tax_id || '', { placeholder:'Por ejemplo, B12345678 o 12345678Z' })}
+    ${field('Persona de contacto', 'contact_person', client?.contact_person || '', { placeholder:'Nombre de contacto' })}
+    ${field('Dirección', 'address', client?.address || '', { full:true, placeholder:'Calle, número, planta…' })}
+    ${field('Código postal', 'postal_code', client?.postal_code || '', { placeholder:'41000' })}
+    ${field('Municipio', 'municipality', client?.municipality || '', { placeholder:'Municipio' })}
+    ${field('Provincia', 'province', client?.province || '', { placeholder:'Provincia' })}
+    ${field('Teléfono', 'phone', client?.phone || '', { type:'tel', placeholder:'Teléfono de contacto' })}
+    ${field('Email', 'email', client?.email || '', { type:'email', placeholder:'contacto@empresa.es' })}
+    ${textareaField('Observaciones', 'notes', client?.notes || '', { full:true, rows:3, placeholder:'Información adicional del cliente…' })}
+  </div>`;
+  openModal({ title:client ? 'Editar cliente' : 'Nuevo cliente', description:'Los datos del cliente se guardan en el libro compartido de ObraStock.', body, submitText:client ? 'Guardar cambios' : 'Crear cliente', wide:true, onSubmit:async fd => {
+    await postAction(client ? 'update_client' : 'add_client', { ...formObject(fd), id:client?.id });
+    return client ? 'Cliente actualizado.' : 'Cliente añadido a la cartera.';
+  }});
+}
+function clientAction(id, active) {
+  const client = (state.clients || []).find(row => String(row.id) === String(id));
+  if (!client) return;
+  const message = active
+    ? `¿Reactivar a “${client.name}”? Volverá a estar disponible en la cartera.`
+    : `¿Desactivar a “${client.name}”? Se conservarán sus datos y los vínculos con sus localizaciones.`;
+  if (!window.confirm(message)) return;
+  postAction('set_client_active', { id:client.id, active }).then(async () => {
+    await loadState(); toast(active ? 'Cliente reactivado.' : 'Cliente desactivado; sus localizaciones siguen vinculadas.');
+  }).catch(error => toast(error.message, 'error'));
+}
+
 function renderLocations() {
   const actions = `<button class="button button-primary" data-action="create-location" type="button">＋ Nueva localización</button>`;
   const cards = state.locations.map(loc => {
@@ -621,6 +701,7 @@ function renderLocations() {
       <div class="location-card-top"><span class="location-icon"><svg viewBox="0 0 24 24"><path d="M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg></span>${badge}</div>
       <h2 class="location-name">${escapeHtml(loc.name)}</h2><div class="location-type">${escapeHtml(kindLabel(loc.kind))}</div>
       ${loc.notes ? `<div class="cell-secondary" style="white-space:normal;margin-top:7px">${escapeHtml(loc.notes)}</div>` : ''}
+      ${loc.client_id || loc.client_name || loc.client_tax_id ? `<div class="location-client-summary"><span>CLIENTE ASOCIADO${loc.client_active === false ? ' · INACTIVO' : ''}</span><strong>${escapeHtml(loc.client_name || 'Cliente')}</strong><small>CIF/NIF · ${escapeHtml(loc.client_tax_id || 'No indicado')}</small></div>` : ''}
       <div class="location-metrics"><div><strong>${counts.individual}</strong><span>Máquinas</span></div><div><strong>${formatNumber(counts.quantity)}</strong><span>Unidades agrupadas</span></div></div>
       <div class="location-card-actions"><button class="button button-quiet button-small" data-action="edit-location" data-id="${loc.id}" type="button">Editar</button>
         ${loc.active ? `<button class="button button-quiet button-small" data-action="deactivate-location" data-id="${loc.id}" type="button">Desactivar</button>` : `<button class="button button-secondary button-small" data-action="reactivate-location" data-id="${loc.id}" type="button">Reactivar</button>`}
@@ -917,15 +998,59 @@ function openEditTool(id) {
     return errors.length ? { message:`La ficha se guardó, pero no se pudieron guardar todos los adjuntos: ${errors.join(' · ')}`, type:'error' } : 'Ficha actualizada.';
   }});
 }
+function locationClientSelectionMarkup(client, fallbackName = '', fallbackTaxId = '') {
+  const name = client?.name || fallbackName;
+  const taxId = client?.tax_id || fallbackTaxId;
+  if (!name && !taxId) return `<span class="client-picker-empty-selection">Sin cliente asociado.</span>`;
+  return `<span class="client-picker-current-details"><strong>${escapeHtml(name || 'Cliente')}</strong><small>CIF/NIF · ${escapeHtml(taxId || 'No indicado')}${client && !client.active ? ' · Inactivo' : ''}</small></span><button class="button button-quiet button-small" data-action="clear-location-client" type="button">Quitar</button>`;
+}
+function renderLocationClientRows(term = '', selectedId = '') {
+  const q = normalize(term);
+  const clients = (state.clients || []).filter(client => !q || normalize([client.name, client.tax_id, client.municipality, client.province, client.contact_person, client.phone, client.email, client.address].join(' ')).includes(q));
+  if (!clients.length) return `<tr><td colspan="4"><div class="empty-state client-picker-no-results"><strong>${q ? 'Sin coincidencias' : 'Aún no hay clientes'}</strong><p>${q ? 'Modifica la búsqueda o borra el texto.' : 'Añade clientes desde la página Clientes.'}</p></div></td></tr>`;
+  return clients.map(client => `<tr class="client-picker-row ${String(client.id) === String(selectedId) ? 'selected' : ''}" data-location-client-choice data-client-id="${client.id}" tabindex="0" role="button" aria-selected="${String(client.id) === String(selectedId)}" aria-label="Seleccionar ${escapeHtml(client.name)}${client.tax_id ? `, CIF o NIF ${escapeHtml(client.tax_id)}` : ''}">
+    <td><div class="cell-primary">${escapeHtml(client.name)}</div><div class="cell-secondary">${escapeHtml(client.contact_person || '')}</div></td>
+    <td>${escapeHtml(client.tax_id || '—')}</td><td>${escapeHtml([client.municipality, client.province].filter(Boolean).join(' · ') || '—')}</td>
+    <td><span class="status-chip ${client.active ? 'active' : 'inactive'}">${client.active ? 'Activo' : 'Inactivo'}</span></td>
+  </tr>`).join('');
+}
+function selectLocationClient(id = '') {
+  const input = $('#locationClientId', $('#modalRoot'));
+  if (!input) return;
+  const client = id === '' ? null : (state.clients || []).find(row => String(row.id) === String(id));
+  if (id !== '' && !client) return;
+  input.value = client ? String(client.id) : '';
+  const selected = $('#locationClientSelected', $('#modalRoot'));
+  if (selected) selected.innerHTML = locationClientSelectionMarkup(client);
+  $$('#locationClientRows [data-location-client-choice]', $('#modalRoot')).forEach(row => {
+    const isSelected = client && String(row.dataset.clientId) === String(client.id);
+    row.classList.toggle('selected', !!isSelected);
+    row.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+  });
+}
 function openLocationModal(id = null) {
   const loc = id ? getLocation(id) : null;
   const kindOptions = ['almacen','taller','obra','otro'].map(kind => `<option value="${kind}" ${loc?.kind===kind?'selected':''}>${kindLabel(kind)}</option>`).join('');
+  const currentClient = loc?.client_id ? (state.clients || []).find(client => String(client.id) === String(loc.client_id)) : null;
+  const selectedClientId = currentClient ? String(currentClient.id) : '';
+  const selectedMarkup = currentClient
+    ? locationClientSelectionMarkup(currentClient)
+    : locationClientSelectionMarkup(null, loc?.client_name || '', loc?.client_tax_id || '');
   const body = `<div class="form-grid">
     ${field('Nombre', 'name', loc?.name || '', { required:true, placeholder:'Ejemplo: Obra Calle Mayor' })}
     ${selectField('Tipo', 'kind', kindOptions, { required:true })}
+    <div class="form-section-title">Cliente asociado (opcional)</div>
+    <div class="client-picker form-field full">
+      <input type="hidden" id="locationClientId" name="client_id" value="${escapeHtml(selectedClientId)}">
+      <div class="client-picker-selection" id="locationClientSelected" aria-live="polite">${selectedMarkup}</div>
+      <label for="locationClientSearch">Buscar cliente</label>
+      <input id="locationClientSearch" type="search" placeholder="Nombre, CIF/NIF, municipio o contacto…" autocomplete="off">
+      <small>En ordenador, haz doble clic en una fila. En móvil o tablet, toca una vez. Se puede quitar o cambiar la selección.</small>
+      <div class="client-picker-table-wrap"><table class="client-picker-table"><thead><tr><th>Razón social / nombre</th><th>CIF/NIF</th><th>Municipio / provincia</th><th>Estado</th></tr></thead><tbody id="locationClientRows">${renderLocationClientRows('', selectedClientId)}</tbody></table></div>
+    </div>
     ${textareaField('Observaciones', 'notes', loc?.notes || '', { full:true, rows:2, placeholder:'Opcional' })}
   </div>`;
-  openModal({ title:loc ? 'Editar localización' : 'Nueva localización', description:'Almacenes, talleres y obras se guardan en una lista común.', body, submitText:loc ? 'Guardar cambios' : 'Crear localización', onSubmit:async fd => {
+  openModal({ title:loc ? 'Editar localización' : 'Nueva localización', description:'Almacenes, talleres y obras se guardan en una lista común. Puedes vincular un cliente y cambiarlo más adelante.', body, wide:true, submitText:loc ? 'Guardar cambios' : 'Crear localización', onSubmit:async fd => {
     const data = { ...formObject(fd), id:loc?.id };
     await postAction(loc ? 'update_location' : 'add_location', data);
     return loc ? 'Localización actualizada.' : 'Localización añadida.';
@@ -1204,6 +1329,11 @@ async function handleAction(action, id) {
     case 'create-quantity': openAddQuantity(); break;
     case 'create-location': openLocationModal(); break;
     case 'edit-location': openDetailForLocation(id); break;
+    case 'create-client': openClientModal(); break;
+    case 'edit-client': openClientModal(id); break;
+    case 'deactivate-client': clientAction(id, false); break;
+    case 'reactivate-client': clientAction(id, true); break;
+    case 'clear-location-client': selectLocationClient(''); break;
     case 'deactivate-location': locationAction(id, false); break;
     case 'reactivate-location': locationAction(id, true); break;
     case 'edit-tool': openEditTool(id); break;
@@ -1285,6 +1415,13 @@ document.addEventListener('click', event => {
   }
 });
 document.addEventListener('keydown', event => {
+  const clientChoice = event.target.closest?.('[data-location-client-choice]');
+  if (clientChoice && (event.key === 'Enter' || event.key === ' ')) {
+    event.preventDefault();
+    selectLocationClient(clientChoice.dataset.clientId || '');
+    return;
+  }
+  if (event.target.id === 'locationClientSearch' && event.key === 'Enter') event.preventDefault();
   const preview = $('#previewRoot .attachment-preview-overlay');
   if (preview) {
     if (event.key === 'Escape') { event.preventDefault(); closeAttachmentPreview(); return; }
@@ -1308,12 +1445,41 @@ $('#backupBtn').addEventListener('click', openBackup);
 $('#lockBtn').addEventListener('click', lockLocalApp);
 $('#pageRoot').addEventListener('input', event => {
   if (event.target.id === 'inventorySearch') { inventoryFilters.query = event.target.value; renderInventoryRows(); }
+  if (event.target.id === 'clientSearch') { clientFilters.query = event.target.value; renderClientRows(); }
   if (event.target.id === 'movementSearch') { movementQuery = event.target.value; renderMovementRows(); }
 });
 $('#pageRoot').addEventListener('change', event => {
   if (event.target.id === 'inventoryLocation') { inventoryFilters.location = event.target.value; renderInventoryRows(); }
   if (event.target.id === 'inventoryTracking') { inventoryFilters.tracking = event.target.value; renderInventoryRows(); }
   if (event.target.id === 'inventoryStatus') { inventoryFilters.status = event.target.value; renderInventoryRows(); }
+  if (event.target.id === 'clientStatusFilter') { clientFilters.status = event.target.value; renderClientRows(); }
+});
+$('#modalRoot').addEventListener('input', event => {
+  if (event.target.id === 'locationClientSearch') {
+    const rows = $('#locationClientRows');
+    if (rows) rows.innerHTML = renderLocationClientRows(event.target.value, $('#locationClientId')?.value || '');
+  }
+});
+$('#modalRoot').addEventListener('pointerdown', event => {
+  const row = event.target.closest('[data-location-client-choice]');
+  locationClientTouchStart = row && event.pointerType === 'touch'
+    ? { id:row.dataset.clientId || '', pointerId:event.pointerId, x:event.clientX, y:event.clientY }
+    : null;
+});
+$('#modalRoot').addEventListener('pointerup', event => {
+  const start = locationClientTouchStart;
+  locationClientTouchStart = null;
+  const row = event.target.closest('[data-location-client-choice]');
+  const stayedInPlace = start && Math.hypot(event.clientX - start.x, event.clientY - start.y) < 12;
+  if (row && event.pointerType === 'touch' && start && event.pointerId === start.pointerId && stayedInPlace && row.dataset.clientId === start.id) {
+    event.preventDefault();
+    selectLocationClient(row.dataset.clientId || '');
+  }
+});
+$('#modalRoot').addEventListener('pointercancel', () => { locationClientTouchStart = null; });
+$('#modalRoot').addEventListener('dblclick', event => {
+  const row = event.target.closest('[data-location-client-choice]');
+  if (row) selectLocationClient(row.dataset.clientId || '');
 });
 $('#pageRoot').addEventListener('submit', async event => {
   if (event.target.id === 'appSettingsForm') {

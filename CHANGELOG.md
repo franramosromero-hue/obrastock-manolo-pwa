@@ -1,6 +1,14 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # Registro de cambios de ObraStock PWA
 
+## 0.4.11 · 9 de diciembre de 2026
+
+- Añadida una cartera de clientes con razón social/nombre, CIF/NIF, dirección, código postal, municipio, provincia, teléfono, email, contacto y observaciones; permite buscar, crear, editar, desactivar y reactivar.
+- Las localizaciones se pueden vincular o desvincular de un cliente al crearlas y editarlas. La ficha muestra el nombre y CIF/NIF, y mantiene la asociación si el cliente se desactiva.
+- El selector de cliente en la ficha de localización filtra una tabla: doble clic en ordenador, un toque en móvil/tablet y soporte por teclado.
+- Los libros anteriores siguen siendo válidos: la primera escritura añade la hoja `Clientes` y las columnas opcionales de cliente en `Localizaciones`.
+- Pruebas ampliadas para clientes, asociaciones, persistencia XLSX y migración compatible de Dropbox.
+
 ## 0.4.10 · 9 de diciembre de 2026
 
 - Corregido el guardado de respuestas en el service worker: ahora se clonan antes de iniciar la escritura asíncrona en caché, evitando el error «Response body is already used».

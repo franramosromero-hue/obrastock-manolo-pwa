@@ -41,7 +41,9 @@ const freshDoc = () => parseWorkbook(bytes);
 
 let doc = freshDoc();
 let state = getState(doc, '/Modelo_inventario.xlsx');
+assert.equal(doc.clients.length, 0, 'Los libros antiguos sin hoja Clientes siguen siendo válidos.');
 assert.equal(doc.locations.length, 2);
+assert.equal(doc.locations[0].client_id, null, 'Las localizaciones antiguas sin columnas de cliente se leen sin asignación.');
 assert.equal(doc.tools.length, 2);
 assert.equal(doc.movements.length, 2);
 assert.equal(doc.attachments.length, 0);
@@ -101,5 +103,55 @@ assert.equal(roundtrip.tools.length, 2);
 assert.equal(roundtrip.movements.length, 2);
 assert.equal(roundtrip.control.formato, 'ObraStock-XLSX-DB');
 assert.equal(getState(roundtrip, '/Modelo_inventario.xlsx').tools.find(t => t.id === firstIndividual.tool_id).expiry_ignored, true);
-console.log('PASS: XLSX lectura/serialización, consultas, altas/ediciones, movimientos y saldo, bajas/reactivación, caducidad y localizaciones.');
+
+// Cartera de clientes, asociación y migración compatible de libros antiguos.
+doc = freshDoc();
+const clientA = mutateDoc(doc, 'add_client', {
+  name:'Construcciones del Sur, S.L.', tax_id:'B-12345678', address:'Calle Mayor 12', postal_code:'41100',
+  municipality:'Coria del Río', province:'Sevilla', phone:'955 000 111', email:'obra@example.test',
+  contact_person:'Ana García', notes:'Cliente de prueba',
+}).result.id;
+const clientB = mutateDoc(doc, 'add_client', { name:'Reformas de prueba', tax_id:'12345678Z' }).result.id;
+assert.equal(clientA, 1);
+assert.equal(doc.clients[0].municipality, 'Coria del Río');
+assert.equal(getState(doc, '/Modelo_inventario.xlsx').clients.find(c => c.id === clientA).contact_person, 'Ana García');
+const linkedLocationId = mutateDoc(doc, 'add_location', { name:'Obra de cliente', kind:'obra', client_id:clientA }).result.id;
+let linkedLocation = getState(doc, '/Modelo_inventario.xlsx').locations.find(l => l.id === linkedLocationId);
+assert.equal(linkedLocation.client_id, clientA);
+assert.equal(linkedLocation.client_name, 'Construcciones del Sur, S.L.');
+assert.equal(linkedLocation.client_tax_id, 'B-12345678');
+mutateDoc(doc, 'update_client', { id:clientA, name:'Construcciones del Sur SL', tax_id:'b 12345678', municipality:'Sevilla' });
+linkedLocation = getState(doc, '/Modelo_inventario.xlsx').locations.find(l => l.id === linkedLocationId);
+assert.equal(linkedLocation.client_name, 'Construcciones del Sur SL', 'La ficha de localización debe mostrar el nombre actualizado del cliente.');
+assert.equal(linkedLocation.client_tax_id, 'b 12345678', 'La ficha de localización debe mostrar el CIF/NIF actualizado.');
+assert.equal(doc.locations.find(l => l.location_id === linkedLocationId).client_name, 'Construcciones del Sur SL', 'El XLSX conserva una copia visible del cliente vinculado.');
+mutateDoc(doc, 'update_location', { id:linkedLocationId, name:'Obra reasignada', kind:'obra', notes:'Cambio de cliente', client_id:clientB });
+linkedLocation = getState(doc, '/Modelo_inventario.xlsx').locations.find(l => l.id === linkedLocationId);
+assert.equal(linkedLocation.client_id, clientB, 'Se puede cambiar el cliente asignado a una localización.');
+assert.equal(linkedLocation.client_name, 'Reformas de prueba');
+mutateDoc(doc, 'update_location', { id:linkedLocationId, name:'Obra reasignada', kind:'obra', notes:'', client_id:'' });
+linkedLocation = getState(doc, '/Modelo_inventario.xlsx').locations.find(l => l.id === linkedLocationId);
+assert.equal(linkedLocation.client_id, null, 'Se puede quitar la asociación con un cliente.');
+assert.equal(linkedLocation.client_tax_id, '');
+mutateDoc(doc, 'update_location', { id:linkedLocationId, name:'Obra reasignada', kind:'obra', client_id:clientA });
+mutateDoc(doc, 'set_client_active', { id:clientA, active:false });
+assert.equal(getState(doc, '/Modelo_inventario.xlsx').clients.find(c => c.id === clientA).active, false);
+assert.equal(getState(doc, '/Modelo_inventario.xlsx').locations.find(l => l.id === linkedLocationId).client_name, 'Construcciones del Sur SL', 'Desactivar el cliente conserva la asociación histórica.');
+mutateDoc(doc, 'set_client_active', { id:clientA, active:true });
+assert.equal(getState(doc, '/Modelo_inventario.xlsx').clients.find(c => c.id === clientA).active, true);
+let duplicateTaxId = false;
+try { mutateDoc(doc, 'add_client', { name:'Cliente duplicado', tax_id:'B12345678' }); }
+catch (e) { duplicateTaxId = /Ya existe un cliente/.test(e.message); }
+assert.ok(duplicateTaxId, 'El CIF/NIF se compara sin importar espacios, guiones o mayúsculas.');
+let invalidEmail = false;
+try { mutateDoc(doc, 'add_client', { name:'Email incorrecto', email:'esto-no-es-un-email' }); }
+catch (e) { invalidEmail = /formato del email/.test(e.message); }
+assert.ok(invalidEmail, 'Un correo con formato incorrecto se rechaza.');
+const clientsRoundtrip = parseWorkbook(serializeWorkbook(doc));
+assert.equal(clientsRoundtrip.clients.length, 2);
+assert.equal(clientsRoundtrip.clients.find(c => c.client_id === clientA).tax_id, 'b 12345678');
+assert.equal(clientsRoundtrip.locations.find(l => l.location_id === linkedLocationId).client_id, clientA);
+assert.equal(clientsRoundtrip.locations.find(l => l.location_id === linkedLocationId).client_name, 'Construcciones del Sur SL');
+assert.ok(XLSX.read(serializeWorkbook(doc), { type:'array' }).SheetNames.includes('Clientes'));
+console.log('PASS: XLSX compatible, clientes (altas, ediciones, CIF/NIF único, desactivación/reactivación), asociación con localizaciones y sincronización de fichas.');
 console.log(`PASS: ${roundtrip.locations.length} ubicaciones, ${roundtrip.tools.length} fichas y ${roundtrip.movements.length} movimientos conservados en la ronda de ida y vuelta.`);

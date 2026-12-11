@@ -1,7 +1,7 @@
 {
   "name": "ObraStock · Control de herramientas",
   "short_name": "ObraStock",
-  "description": "Inventario y movimientos con base compartida en Dropbox.",
+  "description": "Gestión de herramientas, clientes y localizaciones con base compartida en Dropbox.",
   "lang": "es",
   "start_url": "./",
   "scope": "./",
