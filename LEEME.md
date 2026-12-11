@@ -9,7 +9,8 @@ Esta versión es una **aplicación web instalable e independiente en cada dispos
 - La página **Clientes** permite buscar, crear, editar, desactivar y reactivar clientes. Guarda razón social/nombre, CIF/NIF, dirección, código postal, municipio, provincia, teléfono, email, contacto y observaciones.
 - En los formularios de creación y edición de localizaciones puedes buscar un cliente en la tabla y vincularlo; usa doble clic en ordenador o un toque en móvil/tablet. La ficha muestra el nombre y CIF/NIF. La asociación puede cambiarse o quitarse después.
 - **Localizaciones** usa una tabla buscable, ordenada por tipo (Almacén, Taller, Obras y otros). Al hacer doble clic en ordenador o tocar una fila en móvil/tablet, se abre una vista a pantalla completa con el contenido actual sincronizado, sin historial. Desde la tabla puedes editar, desactivar o reactivar.
-- El libro utiliza las hojas `Control`, `Clientes`, `Localizaciones`, `Herramientas`, `Movimientos` y `Adjuntos`. Los libros antiguos siguen funcionando: las hojas y columnas nuevas se añaden en la primera escritura.
+- En el formulario de localización puedes pegar un enlace HTTPS de Google Maps. En la tabla aparece **Ver en Google Maps**, que abre otra pestaña; al editar, el botón **Copiar** copia la dirección para compartirla.
+- El libro utiliza las hojas `Control`, `Clientes`, `Localizaciones`, `Herramientas`, `Movimientos` y `Adjuntos`. La columna opcional `maps_url` lleva el esquema a 1.2; los libros antiguos siguen funcionando y se amplían al guardar por primera vez.
 - El programa y sus archivos estáticos no contienen el inventario. El código puede estar en un repositorio público; los datos y las autorizaciones permanecen en Dropbox y en cada navegador.
 
 ## Antes de usarla

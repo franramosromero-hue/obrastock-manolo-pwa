@@ -64,6 +64,22 @@ function locationName(id) {
   if (id === null || id === undefined || id === '') return 'Sin ubicación';
   return state.locations.find(loc => String(loc.id) === String(id))?.name || 'Localización archivada';
 }
+function googleMapsHref(value) {
+  try {
+    const url = new URL(String(value ?? '').trim());
+    const host = url.hostname.toLowerCase();
+    const mapsPath = /^\/maps(?:\/|$)/i.test(url.pathname);
+    const allowed = host === 'maps.app.goo.gl'
+      || host === 'maps.google.com' || host === 'maps.google.es'
+      || (['google.com', 'www.google.com', 'google.es', 'www.google.es'].includes(host) && mapsPath)
+      || (host === 'goo.gl' && /^\/maps(?:\/|$)/i.test(url.pathname));
+    return url.protocol === 'https:' && !url.username && !url.password && !url.port && allowed ? url.href : '';
+  } catch (_) { return ''; }
+}
+function locationMapLinkMarkup(location) {
+  const href = googleMapsHref(location.maps_url);
+  return href ? `<a class="location-map-link" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" aria-label="Abrir ${escapeHtml(location.name)} en Google Maps">Ver en Google Maps <span aria-hidden="true">↗</span></a>` : '';
+}
 function getTool(id) { return state.tools.find(tool => String(tool.id) === String(id)); }
 function getLocation(id) { return state.locations.find(loc => String(loc.id) === String(id)); }
 function activeLocations() { return state.locations.filter(loc => loc.active); }
@@ -711,14 +727,14 @@ function renderLocations() {
       </div>
       <div class="table-wrap"><table class="locations-table"><thead><tr><th>Localización</th><th>Tipo</th><th>Cliente</th><th>Contenido actual</th><th>Estado</th><th>Acciones</th></tr></thead><tbody id="locationRows"></tbody></table></div>
     </section>
-    <p class="muted location-list-help">Orden: Almacén, Taller, Obras y otros. Doble clic sobre una fila para ver el contenido actual; en móvil o tablet, toca una vez. Editar y desactivar están en Acciones.</p>`;
+    <p class="muted location-list-help">Orden: Almacén, Taller, Obras y otros. Doble clic sobre una fila para ver el contenido actual; en móvil o tablet, toca una vez. El enlace de Google Maps abre en una pestaña nueva. Editar y desactivar están en Acciones.</p>`;
 }
 function renderLocationRows() {
   const tbody = $('#locationRows');
   if (!tbody) return;
   const q = normalize(locationFilters.query);
   const filtered = sortLocationsForDisplay(state.locations).filter(loc => {
-    const textMatch = !q || normalize([loc.name, kindLabel(loc.kind), loc.client_name, loc.client_tax_id, loc.notes].join(' ')).includes(q);
+    const textMatch = !q || normalize([loc.name, kindLabel(loc.kind), loc.client_name, loc.client_tax_id, loc.notes, loc.maps_url].join(' ')).includes(q);
     const statusMatch = locationFilters.status === 'all' || (locationFilters.status === 'active' ? loc.active : !loc.active);
     return textMatch && statusMatch;
   });
@@ -735,11 +751,12 @@ function renderLocationRows() {
       : `<span class="muted">Sin cliente</span>`;
     const content = `<div class="cell-primary">${counts.individual} ${counts.individual === 1 ? 'máquina' : 'máquinas'}</div><div class="cell-secondary">${formatNumber(counts.quantity)} unidades agrupadas</div>`;
     const status = `<span class="status-chip ${loc.active ? 'active' : 'inactive'}">${loc.active ? 'Activa' : 'Inactiva'}</span>`;
+    const mapLink = locationMapLinkMarkup(loc);
     const actions = `<button class="row-link" data-action="edit-location" data-id="${loc.id}" type="button">Editar</button>${loc.active
       ? `<button class="row-link danger" data-action="deactivate-location" data-id="${loc.id}" type="button">Desactivar</button>`
       : `<button class="row-link" data-action="reactivate-location" data-id="${loc.id}" type="button">Reactivar</button>`}`;
     return `<tr class="location-table-row" data-location-open data-location-id="${loc.id}" tabindex="0" role="button" title="Doble clic para consultar el contenido actual" aria-label="Ver contenido actual de ${escapeHtml(loc.name)}">
-      <td><div class="cell-primary">${escapeHtml(loc.name)}</div><div class="cell-secondary">${escapeHtml(loc.notes || '')}</div></td>
+      <td><div class="cell-primary">${escapeHtml(loc.name)}</div>${loc.notes ? `<div class="cell-secondary">${escapeHtml(loc.notes)}</div>` : ''}${mapLink}</td>
       <td><span class="kind-chip ${loc.kind === 'obra' ? 'individual' : ''}">${escapeHtml(kindLabel(loc.kind))}</span></td>
       <td>${client}</td><td>${content}</td><td>${status}</td><td><div class="table-actions">${actions}</div></td>
     </tr>`;
@@ -1072,6 +1089,14 @@ function openLocationModal(id = null) {
   const body = `<div class="form-grid">
     ${field('Nombre', 'name', loc?.name || '', { required:true, placeholder:'Ejemplo: Obra Calle Mayor' })}
     ${selectField('Tipo', 'kind', kindOptions, { required:true })}
+    <div class="form-field full location-map-field">
+      <label for="locationMapsUrl">Enlace de Google Maps</label>
+      <div class="location-map-input-row">
+        <input id="locationMapsUrl" name="maps_url" type="url" maxlength="2048" value="${escapeHtml(loc?.maps_url || '')}" placeholder="https://maps.app.goo.gl/…" autocomplete="url">
+        <button class="button button-secondary button-small location-map-copy" data-action="copy-location-map-link" type="button" title="Copiar el enlace al portapapeles" aria-label="Copiar enlace de Google Maps"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg><span>Copiar</span></button>
+      </div>
+      <small>Pega un enlace HTTPS compartido desde Google Maps. El acceso de la tabla se abre en una pestaña nueva; este botón copia el enlace para enviarlo.</small>
+    </div>
     <div class="form-section-title">Cliente asociado (opcional)</div>
     <div class="client-picker form-field full">
       <input type="hidden" id="locationClientId" name="client_id" value="${escapeHtml(selectedClientId)}">
@@ -1083,7 +1108,7 @@ function openLocationModal(id = null) {
     </div>
     ${textareaField('Observaciones', 'notes', loc?.notes || '', { full:true, rows:2, placeholder:'Opcional' })}
   </div>`;
-  openModal({ title:loc ? 'Editar localización' : 'Nueva localización', description:'Almacenes, talleres y obras se guardan en una lista común. Puedes vincular un cliente y cambiarlo más adelante.', body, wide:true, submitText:loc ? 'Guardar cambios' : 'Crear localización', onSubmit:async fd => {
+  openModal({ title:loc ? 'Editar localización' : 'Nueva localización', description:'Almacenes, talleres y obras se guardan en una lista común. Puedes vincular un cliente y guardar un enlace opcional a Google Maps.', body, wide:true, submitText:loc ? 'Guardar cambios' : 'Crear localización', onSubmit:async fd => {
     const data = { ...formObject(fd), id:loc?.id };
     await postAction(loc ? 'update_location' : 'add_location', data);
     return loc ? 'Localización actualizada.' : 'Localización añadida.';
@@ -1393,6 +1418,25 @@ function downloadCsv(filename, rows) {
   const a = document.createElement('a'); a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+async function copyTextToClipboard(text) {
+  try {
+    if (window.isSecureContext && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+  } catch (_) {}
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.setAttribute('readonly', '');
+  textarea.style.position = 'fixed';
+  textarea.style.left = '-9999px';
+  textarea.style.top = '0';
+  document.body.appendChild(textarea);
+  textarea.select();
+  const copied = typeof document.execCommand === 'function' && document.execCommand('copy');
+  textarea.remove();
+  if (!copied) throw new Error('No se pudo copiar automáticamente. Selecciona el enlace y cópialo manualmente.');
+}
 function exportInventoryCsv() {
   const rows = [['Código interno','Nombre','Categoría','Control','Marca','Modelo','Nº serie','Localización','Cantidad','Unidad','Activo','Fecha fabricación','Fecha compra','Fecha caducidad','Aviso caducidad','Responsable','Devolución prevista','Observaciones']];
   state.tools.forEach(tool => {
@@ -1418,6 +1462,18 @@ async function handleAction(action, id) {
     case 'create-quantity': openAddQuantity(); break;
     case 'create-location': openLocationModal(); break;
     case 'edit-location': openDetailForLocation(id); break;
+    case 'copy-location-map-link': {
+      const input = $('#locationMapsUrl', $('#modalRoot'));
+      const mapUrl = googleMapsHref(input?.value);
+      if (!mapUrl) {
+        toast(input?.value?.trim() ? 'Comprueba que has pegado un enlace HTTPS de Google Maps.' : 'Pega primero el enlace de Google Maps.', 'error');
+        input?.focus();
+        break;
+      }
+      await copyTextToClipboard(mapUrl);
+      toast('Enlace de Google Maps copiado al portapapeles.');
+      break;
+    }
     case 'create-client': openClientModal(); break;
     case 'edit-client': openClientModal(id); break;
     case 'deactivate-client': clientAction(id, false); break;
@@ -1487,7 +1543,8 @@ $('#pageRoot').addEventListener('click', event => {
 });
 $('#pageRoot').addEventListener('pointerdown', event => {
   const row = event.target.closest('[data-location-open]');
-  locationRowTouchStart = row && event.pointerType === 'touch' && !event.target.closest('button')
+  const interactive = event.target.closest('button, a, input, select, textarea');
+  locationRowTouchStart = row && event.pointerType === 'touch' && !interactive
     ? { id:row.dataset.locationId || '', pointerId:event.pointerId, x:event.clientX, y:event.clientY }
     : null;
 });
@@ -1495,8 +1552,9 @@ $('#pageRoot').addEventListener('pointerup', event => {
   const start = locationRowTouchStart;
   locationRowTouchStart = null;
   const row = event.target.closest('[data-location-open]');
+  const interactive = event.target.closest('button, a, input, select, textarea');
   const stayedInPlace = start && Math.hypot(event.clientX - start.x, event.clientY - start.y) < 12;
-  if (row && event.pointerType === 'touch' && !event.target.closest('button') && start && event.pointerId === start.pointerId && stayedInPlace && row.dataset.locationId === start.id) {
+  if (row && event.pointerType === 'touch' && !interactive && start && event.pointerId === start.pointerId && stayedInPlace && row.dataset.locationId === start.id) {
     event.preventDefault();
     openLocationContents(row.dataset.locationId).catch(error => toast(error.message || 'No se pudo abrir la localización.', 'error'));
   }
@@ -1504,7 +1562,8 @@ $('#pageRoot').addEventListener('pointerup', event => {
 $('#pageRoot').addEventListener('pointercancel', () => { locationRowTouchStart = null; });
 $('#pageRoot').addEventListener('dblclick', event => {
   const row = event.target.closest('[data-location-open]');
-  if (row && !event.target.closest('button')) openLocationContents(row.dataset.locationId).catch(error => toast(error.message || 'No se pudo abrir la localización.', 'error'));
+  const interactive = event.target.closest('button, a, input, select, textarea');
+  if (row && !interactive) openLocationContents(row.dataset.locationId).catch(error => toast(error.message || 'No se pudo abrir la localización.', 'error'));
 });
 $('#modalRoot').addEventListener('click', event => {
   if (modalCanClose && (event.target.closest('[data-modal-close]') || event.target.classList.contains('modal-backdrop'))) {
@@ -1532,7 +1591,8 @@ document.addEventListener('keydown', event => {
     return;
   }
   const locationRow = event.target.closest?.('[data-location-open]');
-  if (!$('#modalRoot .modal-backdrop') && locationRow && !event.target.closest('button') && (event.key === 'Enter' || event.key === ' ')) {
+  const locationInteractive = event.target.closest?.('button, a, input, select, textarea');
+  if (!$('#modalRoot .modal-backdrop') && locationRow && !locationInteractive && (event.key === 'Enter' || event.key === ' ')) {
     event.preventDefault();
     openLocationContents(locationRow.dataset.locationId || '').catch(error => toast(error.message || 'No se pudo abrir la localización.', 'error'));
     return;

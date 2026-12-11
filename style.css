@@ -208,6 +208,12 @@ select option{background:#17222c;color:#edf3f7}
 .client-picker-no-results{padding:18px 12px}
 .client-picker-no-results p{margin-top:3px}
 .locations-table{min-width:920px}
+.location-map-input-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center}
+.location-map-input-row input{min-width:0}
+.location-map-copy{min-height:37px}
+.location-map-link{display:inline-flex;align-items:center;gap:4px;margin-top:5px;color:var(--teal);font-size:9px;font-weight:700;text-decoration:none}
+.location-map-link:hover{text-decoration:underline;color:#9bf3df}
+.location-map-link:focus-visible{outline:2px solid var(--teal);outline-offset:3px;border-radius:2px}
 .location-table-row{cursor:default;touch-action:manipulation}
 .location-table-row:focus-visible{outline:2px solid var(--teal);outline-offset:-2px}
 .location-table-row:hover{background:rgba(86,214,189,.045)}

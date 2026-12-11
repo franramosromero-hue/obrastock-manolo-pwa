@@ -1,12 +1,13 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # Registro de cambios de ObraStock PWA
 
-## 0.4.12 · 11 de diciembre de 2026
+## 0.4.12 · 9 de diciembre de 2026
 
 - La página Localizaciones sustituye las tarjetas por una tabla con búsqueda y filtro de estado; ordena primero Almacén, después Taller y luego Obras y otros lugares.
 - Doble clic en ordenador o un toque en móvil/tablet abre una ventana casi a pantalla completa con el contenido actual de la localización, sincronizado al abrir y sin mostrar movimientos históricos.
 - La tabla mantiene las acciones de edición y desactivación/reactivación; la vista de contenido muestra herramientas individuales, existencias agrupadas, responsables y devoluciones previstas.
-- No cambia el formato de datos introducido en 0.4.11.
+- Cada localización puede guardar un enlace HTTPS de Google Maps: se muestra como enlace que abre una pestaña nueva y, al editarla, incluye un botón pequeño para copiar la URL y compartirla.
+- El esquema XLSX pasa a 1.2 para añadir `maps_url`; los libros anteriores siguen siendo compatibles y se amplían al guardarlos.
 
 ## 0.4.11 · 9 de diciembre de 2026
 

@@ -130,7 +130,8 @@ async function setupStore({ race = false, attachmentWriteRace = false, folderCon
   assert.equal(test.store.getPrefs().backupPolicy,'daily');
   assert.equal(test.store.getPrefs().retention,10);
   test.store.savePrefs({ backupPolicy:'manual' });
-  const created = await test.store.action('add_location',{name:'Lugar añadido',kind:'otro'});
+  const testMapUrl = 'https://maps.app.goo.gl/abc123';
+  const created = await test.store.action('add_location',{name:'Lugar añadido',kind:'otro',maps_url:testMapUrl});
   assert.equal(test.progressEvents.slice(0,4).map(e=>`${e.active}:${e.operation}`).join(','),'true:save,true:save,true:save,false:','La barra debe cubrir la sincronización y mantenerse activa hasta completar el guardado del XLSX.');
   assert.equal(created.id,2);
   assert.equal(test.store.getState().locations.length,2);
@@ -141,9 +142,13 @@ async function setupStore({ race = false, attachmentWriteRace = false, folderCon
   assert.equal(liveWrite.mode.update,'rev-1');
   assert.notEqual(test.getRev(),'rev-1');
   const reread = XLSX.read(test.getBytes(),{type:'array'});
-  assert.equal(XLSX.utils.sheet_to_json(reread.Sheets.Localizaciones,{header:1})[2][1],'Lugar añadido');
+  const savedLocationRows = XLSX.utils.sheet_to_json(reread.Sheets.Localizaciones,{header:1});
+  assert.equal(savedLocationRows[2][1],'Lugar añadido');
+  const savedLocationHeaders = savedLocationRows[0];
+  const savedLocation = savedLocationRows.find(row=>row[savedLocationHeaders.indexOf('location_id')]===created.id);
+  assert.equal(savedLocation[savedLocationHeaders.indexOf('maps_url')],testMapUrl,'El enlace de Google Maps debe guardarse en la columna opcional de Localizaciones.');
   assert.ok(reread.SheetNames.includes('Clientes'), 'La primera escritura migra el libro antiguo añadiendo la hoja Clientes.');
-  assert.equal(XLSX.utils.sheet_to_json(reread.Sheets.Control,{header:1}).find(row=>row[0]==='schema_version')[1],'1.1');
+  assert.equal(XLSX.utils.sheet_to_json(reread.Sheets.Control,{header:1}).find(row=>row[0]==='schema_version')[1],'1.2');
   const savedClient = await test.store.action('add_client',{name:'Cliente Dropbox de prueba',tax_id:'B90000001',municipality:'Sevilla'});
   const linkedLocation = await test.store.action('add_location',{name:'Obra con cliente',kind:'obra',client_id:savedClient.id});
   assert.equal(test.store.getState().clients.find(client=>client.id===savedClient.id).tax_id,'B90000001');

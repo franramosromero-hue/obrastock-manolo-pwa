@@ -11,7 +11,7 @@
   const HEADERS = {
     Control: ['clave', 'valor'],
     Clientes: ['client_id', 'name', 'tax_id', 'address', 'postal_code', 'municipality', 'province', 'phone', 'email', 'contact_person', 'notes', 'active', 'created_at'],
-    Localizaciones: ['location_id', 'name', 'kind', 'active', 'notes', 'created_at', 'client_id', 'client_name', 'client_tax_id'],
+    Localizaciones: ['location_id', 'name', 'kind', 'active', 'notes', 'created_at', 'client_id', 'client_name', 'client_tax_id', 'maps_url'],
     Herramientas: ['tool_id', 'code', 'tracking_type', 'name', 'category', 'brand', 'model', 'serial', 'manufacture_date', 'purchase_date', 'expiry_date', 'expiry_ignored', 'attributes_json', 'notes', 'unit', 'minimum_stock', 'active', 'deactivated_at', 'deactivation_reason', 'source_file'],
     Movimientos: ['movement_id', 'tool_id', 'effective_date', 'movement_type', 'from_location_id', 'to_location_id', 'quantity', 'responsible', 'due_date', 'notes', 'created_at'],
     Adjuntos: ['attachment_id', 'tool_id', 'kind', 'slot', 'dropbox_path', 'name', 'mime_type', 'size_bytes', 'created_at'],
@@ -329,6 +329,22 @@
   }
 
   function clean(value, max = 500) { return String(value ?? '').trim().slice(0, max); }
+  function normalizeGoogleMapsUrl(value) {
+    const text = clean(value, 2048);
+    if (!text) return '';
+    let url;
+    try { url = new URL(text); } catch (_) { throw new Error('Pega un enlace HTTPS válido de Google Maps.'); }
+    const host = url.hostname.toLowerCase();
+    const mapsPath = /^\/maps(?:\/|$)/i.test(url.pathname);
+    const googleMapsHost = host === 'maps.app.goo.gl'
+      || host === 'maps.google.com' || host === 'maps.google.es'
+      || (['google.com', 'www.google.com', 'google.es', 'www.google.es'].includes(host) && mapsPath)
+      || (host === 'goo.gl' && /^\/maps(?:\/|$)/i.test(url.pathname));
+    if (url.protocol !== 'https:' || url.username || url.password || url.port || !googleMapsHost) {
+      throw new Error('Usa un enlace HTTPS de Google Maps (por ejemplo, https://maps.app.goo.gl/…).');
+    }
+    return url.href;
+  }
   function number(value, fallback = 0) {
     const n = Number(value);
     return Number.isFinite(n) ? n : fallback;
@@ -438,7 +454,7 @@
         const clientId = idValue(l.client_id);
         const client = clientId === null ? null : clientById.get(clientId);
         return {
-          id: Number(l.location_id), name: l.name, kind: l.kind, active: yes(l.active), notes: l.notes || '',
+          id: Number(l.location_id), name: l.name, kind: l.kind, active: yes(l.active), notes: l.notes || '', maps_url: l.maps_url || '',
           client_id: clientId, client_name: client?.name || l.client_name || '', client_tax_id: client?.tax_id || l.client_tax_id || '',
           client_active: client ? client.active : null,
         };
@@ -520,7 +536,7 @@
   function emptyDoc() {
     return {
       control: {
-        formato: 'ObraStock-XLSX-DB', schema_version: '1.1',
+        formato: 'ObraStock-XLSX-DB', schema_version: '1.2',
         ultima_modificacion_utc: isoNow(), revision: 'inicial', import_notes: '[]',
       },
       clients: [], locations: [], tools: [], movements: [], attachments: [],
@@ -555,9 +571,9 @@
         province: String(r.province || ''), phone: String(r.phone || ''), email: String(r.email || ''),
         contact_person: String(r.contact_person || ''), notes: String(r.notes || ''), active: yes(r.active), created_at: String(r.created_at || ''),
       })).filter(r => r.client_id > 0),
-      locations: rowsToObjects(wb.Sheets.Localizaciones, HEADERS.Localizaciones, ['client_id', 'client_name', 'client_tax_id']).map(r => ({
+      locations: rowsToObjects(wb.Sheets.Localizaciones, HEADERS.Localizaciones, ['client_id', 'client_name', 'client_tax_id', 'maps_url']).map(r => ({
         location_id: Number(r.location_id), name: String(r.name || ''), kind: String(r.kind || 'otro'),
-        active: yes(r.active), notes: String(r.notes || ''), created_at: String(r.created_at || ''),
+        active: yes(r.active), notes: String(r.notes || ''), created_at: String(r.created_at || ''), maps_url: String(r.maps_url || ''),
         client_id: idValue(r.client_id), client_name: String(r.client_name || ''), client_tax_id: String(r.client_tax_id || ''),
       })).filter(r => r.location_id > 0),
       tools: rowsToObjects(wb.Sheets.Herramientas, HEADERS.Herramientas).map(r => ({
@@ -582,7 +598,7 @@
     };
   }
   function serializeWorkbook(doc) {
-    const control = { ...doc.control, formato: 'ObraStock-XLSX-DB', schema_version: '1.1', ultima_modificacion_utc: isoNow() };
+    const control = { ...doc.control, formato: 'ObraStock-XLSX-DB', schema_version: '1.2', ultima_modificacion_utc: isoNow() };
     const wb = XLSX.utils.book_new();
     const add = (name, headers, objects) => {
       const rows = [headers, ...objects.map(o => headers.map(h => o[h] ?? ''))];
@@ -694,7 +710,8 @@
       if (doc.locations.some(l => sameName(l.name, name))) throw new Error('Ya existe una localización con ese nombre.');
       const id = highestId(doc.locations, 'location_id');
       const client = clientSnapshot(doc, data.client_id);
-      doc.locations.push({ location_id: id, name, kind, active: true, notes: clean(data.notes, 1000), created_at: isoNow(), ...client });
+      const mapsUrl = normalizeGoogleMapsUrl(data.maps_url);
+      doc.locations.push({ location_id: id, name, kind, active: true, notes: clean(data.notes, 1000), created_at: isoNow(), maps_url: mapsUrl, ...client });
       return { result: { id }, changed: true };
     }
     if (action === 'update_location') {
@@ -705,7 +722,8 @@
       const client = Object.hasOwn(data, 'client_id') ? clientSnapshot(doc, data.client_id) : {
         client_id: idValue(loc.client_id), client_name: loc.client_name || '', client_tax_id: loc.client_tax_id || '',
       };
-      Object.assign(loc, { name, kind, notes: clean(data.notes, 1000), ...client });
+      const mapsUrl = Object.hasOwn(data, 'maps_url') ? normalizeGoogleMapsUrl(data.maps_url) : String(loc.maps_url || '');
+      Object.assign(loc, { name, kind, notes: clean(data.notes, 1000), maps_url: mapsUrl, ...client });
       return { result: { ok: true }, changed: true };
     }
     if (action === 'set_location_active') {

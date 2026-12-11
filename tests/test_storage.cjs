@@ -44,6 +44,7 @@ let state = getState(doc, '/Modelo_inventario.xlsx');
 assert.equal(doc.clients.length, 0, 'Los libros antiguos sin hoja Clientes siguen siendo válidos.');
 assert.equal(doc.locations.length, 2);
 assert.equal(doc.locations[0].client_id, null, 'Las localizaciones antiguas sin columnas de cliente se leen sin asignación.');
+assert.equal(doc.locations[0].maps_url, '', 'Los libros antiguos sin columna maps_url siguen siendo compatibles.');
 assert.equal(doc.tools.length, 2);
 assert.equal(doc.movements.length, 2);
 assert.equal(doc.attachments.length, 0);
@@ -55,8 +56,19 @@ assert.equal(query.date, '2025-01-01');
 assert.equal(query.results.length, 2);
 
 // Alta individual, movimiento, duplicado y baja/reactivación.
-let result = mutateDoc(doc, 'add_location', { name:'Ubicación de prueba', kind:'otro', notes:'temporal' });
+const testMapUrl = 'https://maps.app.goo.gl/abc123';
+let result = mutateDoc(doc, 'add_location', { name:'Ubicación de prueba', kind:'otro', notes:'temporal', maps_url:testMapUrl });
 assert.equal(result.result.id, 3);
+assert.equal(getState(doc, '/Modelo_inventario.xlsx').locations.find(l => l.id === 3).maps_url, testMapUrl);
+mutateDoc(doc, 'update_location', { id:3, name:'Ubicación de prueba', kind:'otro', notes:'actualizada' });
+assert.equal(doc.locations.find(l => l.location_id === 3).maps_url, testMapUrl, 'Las ediciones de clientes/versiones antiguas que omitan maps_url conservan el enlace.');
+mutateDoc(doc, 'update_location', { id:3, name:'Ubicación de prueba', kind:'otro', notes:'actualizada', maps_url:'https://www.google.com/maps/place/Obra+de+prueba' });
+assert.equal(doc.locations.find(l => l.location_id === 3).maps_url, 'https://www.google.com/maps/place/Obra+de+prueba');
+assert.equal(parseWorkbook(serializeWorkbook(doc)).locations.find(l => l.location_id === 3).maps_url, 'https://www.google.com/maps/place/Obra+de+prueba', 'El enlace debe persistir en el XLSX.');
+let invalidMapsUrl = false;
+try { mutateDoc(doc, 'update_location', { id:3, name:'Ubicación de prueba', kind:'otro', maps_url:'https://example.test/maps' }); }
+catch (e) { invalidMapsUrl = /Google Maps/.test(e.message); }
+assert.ok(invalidMapsUrl, 'Solo se aceptan enlaces HTTPS de Google Maps.');
 result = mutateDoc(doc, 'add_tool', { tracking_type:'individual', code:'TEST-001', name:'Herramienta de prueba', initial_location_id:3, initial_date:'2026-12-09' });
 assert.equal(result.result.id, 3);
 assert.equal(doc.movements.length, 3);
