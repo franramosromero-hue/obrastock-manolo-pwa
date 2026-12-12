@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # Registro de cambios de ObraStock PWA
 
+## 0.4.14 · 9 de diciembre de 2026
+
+- Eliminado de **Resumen** e **Inventario** el aviso amarillo «Antes de empezar: algunos datos de origen necesitan revisión». Solo se retira su presentación en esas pantallas; las notas de importación se conservan en el XLSX.
+
 ## 0.4.13 · 9 de diciembre de 2026
 
 - Las localizaciones inactivas incluyen la acción **Eliminar** además de Editar y Reactivar. Antes de borrar, ObraStock advierte que también se eliminarán todos los movimientos cuyo origen o destino sea esa localización y que esto puede alterar el historial o las ubicaciones calculadas.

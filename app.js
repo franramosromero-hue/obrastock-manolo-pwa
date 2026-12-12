@@ -496,12 +496,6 @@ function downloadAttachmentPreview() {
   setTimeout(() => URL.revokeObjectURL(downloadUrl), 60_000);
 }
 
-function renderImportNotes() {
-  if (!state.import_notes?.length) return '';
-  return `<div class="callout"><strong>Antes de empezar:</strong> algunos datos de origen necesitan revisión.
-    <ul>${state.import_notes.map(note => `<li>${escapeHtml(note)}</li>`).join('')}</ul>
-  </div>`;
-}
 function renderDashboard() {
   const activeIndividuals = state.tools.filter(t => t.active && t.tracking_type === 'individual');
   const activeQty = state.tools.filter(t => t.active && t.tracking_type === 'cantidad');
@@ -531,7 +525,6 @@ function renderDashboard() {
     </tr>`).join('') : `<tr><td colspan="5"><div class="empty-state"><strong>Aún no hay movimientos</strong><p>Al asignar una herramienta o registrar stock, aparecerá aquí su historial.</p></div></td></tr>`;
   const unlocated = activeIndividuals.filter(t => !t.current_location_id).length;
   return `${header(...PAGE_INFO.dashboard, `<button class="button button-secondary" data-action="create-location" type="button">＋ Nueva localización</button><button class="button button-primary" data-action="create-individual" type="button">＋ Nueva herramienta</button>`)}
-    ${renderImportNotes()}
     <div class="stats-grid">
       <div class="stat-card" style="--stat-color:#7fb5ec;--stat-wash:rgba(127,181,236,.11)"><div class="stat-top"><span>Máquinas identificadas</span><span class="stat-icon">${statIcon('tools')}</span></div><div class="stat-value">${activeIndividuals.length}</div><div class="stat-foot">Fichas con código individual</div></div>
       <div class="stat-card" style="--stat-color:#c4b2f6;--stat-wash:rgba(181,155,238,.11)"><div class="stat-top"><span>Unidades por cantidad</span><span class="stat-icon">${statIcon('quantity')}</span></div><div class="stat-value">${formatNumber(qtyTotal)}</div><div class="stat-foot">En ${activeQty.length} tipos de material</div></div>
@@ -563,7 +556,7 @@ function renderInventory() {
   const actions = `<button class="button button-quiet" data-action="export-csv" type="button"><svg viewBox="0 0 24 24"><path d="M12 3v11m0 0 4-4m-4 4-4-4"/><path d="M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>Exportar CSV</button>
     <button class="button button-secondary" data-action="create-quantity" type="button">＋ Artículo por cantidad</button>
     <button class="button button-primary" data-action="create-individual" type="button">＋ Nueva herramienta</button>`;
-  return `${header(...PAGE_INFO.inventory, actions)}${renderImportNotes()}
+  return `${header(...PAGE_INFO.inventory, actions)}
     <section class="panel">
       <div class="list-toolbar">
         <div class="search-field"><svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.5 4.5"/></svg><input id="inventorySearch" type="search" value="${escapeHtml(inventoryFilters.query)}" placeholder="Buscar por nombre, código, marca o serie…" aria-label="Buscar inventario"></div>
