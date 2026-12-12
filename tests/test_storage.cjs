@@ -170,6 +170,100 @@ assert.equal(clientsRoundtrip.locations.find(l => l.location_id === linkedLocati
 assert.equal(clientsRoundtrip.locations.find(l => l.location_id === linkedLocationId).client_name, 'Construcciones del Sur SL');
 assert.ok(XLSX.read(serializeWorkbook(doc), { type:'array' }).SheetNames.includes('Clientes'));
 
+// Eliminar la ficha de un cliente inactivo conserva las localizaciones y su historial.
+doc = freshDoc();
+const clientToDelete = mutateDoc(doc, 'add_client', { name:'Cliente histórico', tax_id:'B-87654321' }).result.id;
+const historicalLocationId = mutateDoc(doc, 'add_location', { name:'Obra con histórico', kind:'obra', client_id:clientToDelete }).result.id;
+const fallbackLocationId = mutateDoc(doc, 'add_location', { name:'Almacén con histórico', kind:'almacen', client_id:clientToDelete }).result.id;
+const historicalLocationRow = doc.locations.find(location => location.location_id === historicalLocationId);
+historicalLocationRow.client_name = 'Nombre histórico anterior';
+historicalLocationRow.client_tax_id = 'CIF-HISTÓRICO-01';
+const fallbackLocationRow = doc.locations.find(location => location.location_id === fallbackLocationId);
+fallbackLocationRow.client_name = '';
+fallbackLocationRow.client_tax_id = '';
+mutateDoc(doc, 'add_tool', { tracking_type:'individual', code:'CLIENT-DELETE-001', name:'Herramienta de obra', initial_location_id:historicalLocationId, initial_date:'2026-12-09' });
+mutateDoc(doc, 'move_tool', { tool_id:3, to_location_id:1, date:'2026-12-10' });
+const movementsBeforeClientDelete = JSON.stringify(doc.movements);
+const historyBeforeClientDelete = JSON.stringify(queryLocation(doc, { location_id:historicalLocationId, date:'2026-12-09' }));
+const stateBeforeActiveDelete = JSON.stringify({ clients:doc.clients, locations:doc.locations, movements:doc.movements });
+let activeClientDeleteBlocked = false;
+try { mutateDoc(doc, 'delete_client', { id:clientToDelete }); }
+catch (e) { activeClientDeleteBlocked = /Solo se pueden eliminar clientes inactivos/.test(e.message); }
+assert.ok(activeClientDeleteBlocked, 'No debe eliminar una ficha de cliente activa.');
+assert.equal(JSON.stringify({ clients:doc.clients, locations:doc.locations, movements:doc.movements }), stateBeforeActiveDelete, 'Rechazar un cliente activo no debe alterar ningún dato.');
+mutateDoc(doc, 'set_client_active', { id:clientToDelete, active:false });
+const clientDeletion = mutateDoc(doc, 'delete_client', { id:clientToDelete });
+assert.equal(clientDeletion.result.deleted_client_id, clientToDelete);
+assert.equal(clientDeletion.result.unlinked_locations, 2, 'La respuesta debe indicar cuántas localizaciones quedan desvinculadas.');
+assert.equal(doc.clients.some(client => client.client_id === clientToDelete), false, 'La ficha del cliente se elimina.');
+assert.equal(doc.locations.find(location => location.location_id === historicalLocationId).client_id, null, 'Se quita el vínculo identificador con el cliente.');
+assert.equal(doc.locations.find(location => location.location_id === historicalLocationId).client_name, 'Nombre histórico anterior', 'Se conserva el nombre histórico existente.');
+assert.equal(doc.locations.find(location => location.location_id === historicalLocationId).client_tax_id, 'CIF-HISTÓRICO-01', 'Se conserva el CIF/NIF histórico existente.');
+assert.equal(doc.locations.find(location => location.location_id === fallbackLocationId).client_name, 'Cliente histórico', 'Si falta el nombre copiado, se usa como respaldo el de la ficha eliminada.');
+assert.equal(doc.locations.find(location => location.location_id === fallbackLocationId).client_tax_id, 'B-87654321', 'Si falta el CIF/NIF copiado, se usa como respaldo el de la ficha eliminada.');
+assert.equal(JSON.stringify(doc.movements), movementsBeforeClientDelete, 'Eliminar un cliente no debe borrar ni modificar sus movimientos o historial.');
+assert.equal(JSON.stringify(queryLocation(doc, { location_id:historicalLocationId, date:'2026-12-09' })), historyBeforeClientDelete, 'Las consultas históricas de las obras siguen funcionando.');
+assert.equal(getState(doc, '/Modelo_inventario.xlsx').locations.find(location => location.id === historicalLocationId).client_id, null);
+mutateDoc(doc, 'update_location', { id:historicalLocationId, name:'Obra con histórico editada', kind:'obra', client_id:'', client_snapshot_action:'keep' });
+assert.equal(doc.locations.find(location => location.location_id === historicalLocationId).client_name, 'Nombre histórico anterior', 'Editar la localización sin cliente conserva el histórico si el usuario no lo quita.');
+assert.equal(doc.locations.find(location => location.location_id === historicalLocationId).client_tax_id, 'CIF-HISTÓRICO-01');
+const historyAfterLocationEdit = JSON.stringify(queryLocation(doc, { location_id:historicalLocationId, date:'2026-12-09' }));
+const clientDeletionRoundtrip = parseWorkbook(serializeWorkbook(doc));
+assert.equal(clientDeletionRoundtrip.control.schema_version, '1.2', 'La función no debe cambiar el esquema XLSX 1.2.');
+assert.equal(clientDeletionRoundtrip.clients.some(client => client.client_id === clientToDelete), false);
+assert.equal(clientDeletionRoundtrip.locations.find(location => location.location_id === historicalLocationId).client_id, null);
+assert.equal(clientDeletionRoundtrip.locations.find(location => location.location_id === historicalLocationId).client_name, 'Nombre histórico anterior');
+assert.equal(clientDeletionRoundtrip.locations.find(location => location.location_id === historicalLocationId).client_tax_id, 'CIF-HISTÓRICO-01');
+assert.equal(clientDeletionRoundtrip.locations.find(location => location.location_id === fallbackLocationId).client_name, 'Cliente histórico');
+assert.equal(clientDeletionRoundtrip.locations.find(location => location.location_id === fallbackLocationId).client_tax_id, 'B-87654321');
+assert.equal(clientDeletionRoundtrip.movements.length, doc.movements.length, 'La serialización XLSX conserva todos los movimientos.');
+assert.equal(JSON.stringify(queryLocation(clientDeletionRoundtrip, { location_id:historicalLocationId, date:'2026-12-09' })), historyAfterLocationEdit, 'La historia de la obra se conserva también tras guardar y volver a leer el XLSX.');
+mutateDoc(doc, 'update_location', { id:fallbackLocationId, name:'Almacén con histórico', kind:'almacen', client_id:'', client_snapshot_action:'clear' });
+assert.equal(doc.locations.find(location => location.location_id === fallbackLocationId).client_name, '', 'El usuario puede quitar expresamente el nombre histórico desde la ficha de localización.');
+assert.equal(doc.locations.find(location => location.location_id === fallbackLocationId).client_tax_id, '', 'El usuario puede quitar expresamente el CIF/NIF histórico desde la ficha de localización.');
+console.log('PASS: eliminar clientes inactivos mantiene las localizaciones, los movimientos, el historial y la copia histórica de nombre/CIF-NIF; los activos se rechazan.');
+
+// Eliminar solo artículos inactivos, con historial y referencias de adjuntos.
+doc = freshDoc();
+doc.tools.find(tool => tool.tool_id === 1).active = false;
+doc.attachments = [
+  { attachment_id:1, tool_id:1, kind:'image', slot:1, dropbox_path:'/Adjuntos/compartido.png', name:'compartido.png' },
+  { attachment_id:2, tool_id:1, kind:'manual', slot:0, dropbox_path:'/Adjuntos/manual.pdf', name:'manual.pdf' },
+  { attachment_id:3, tool_id:2, kind:'image', slot:1, dropbox_path:'/Adjuntos/compartido.png', name:'compartido.png' },
+];
+let activeToolDeleteBlocked = false;
+try { mutateDoc(doc, 'delete_tool', { tool_id:2 }); }
+catch (e) { activeToolDeleteBlocked = /Solo se pueden eliminar artículos inactivos/.test(e.message); }
+assert.ok(activeToolDeleteBlocked, 'No debe permitir eliminar fichas activas.');
+const toolDeletion = mutateDoc(doc, 'delete_tool', { tool_id:1 });
+assert.equal(toolDeletion.result.deleted_movements, 1);
+assert.equal(toolDeletion.result.deleted_attachments, 2);
+assert.deepEqual(Array.from(toolDeletion.result.attachment_paths).sort(), ['/Adjuntos/compartido.png','/Adjuntos/manual.pdf']);
+assert.equal(doc.tools.some(tool => tool.tool_id === 1), false);
+assert.equal(doc.movements.some(movement => movement.tool_id === 1), false);
+assert.equal(doc.attachments.some(attachment => attachment.tool_id === 1), false);
+assert.equal(doc.attachments.some(attachment => attachment.tool_id === 2 && attachment.dropbox_path === '/Adjuntos/compartido.png'), true, 'Una referencia compartida de otra ficha debe conservarse.');
+
+// Reiniciar vacía las hojas de datos y las notas de importación sin alterar el esquema en memoria.
+doc = freshDoc();
+doc.control.import_notes = JSON.stringify(['Nota de importación de prueba']);
+const resetSchemaVersion = doc.control.schema_version;
+const resetResult = mutateDoc(doc, 'reset_database');
+assert.equal(JSON.stringify(resetResult.result.cleared), JSON.stringify({ clients:0, locations:2, tools:2, movements:2, attachments:0, import_notes:1 }));
+assert.equal(doc.control.schema_version, resetSchemaVersion);
+assert.equal(doc.control.import_notes, '[]');
+assert.deepEqual([doc.clients.length,doc.locations.length,doc.tools.length,doc.movements.length,doc.attachments.length], [0,0,0,0,0]);
+const resetWorkbook = XLSX.read(serializeWorkbook(doc), { type:'array' });
+assert.deepEqual(resetWorkbook.SheetNames, ['Control','Clientes','Localizaciones','Herramientas','Movimientos','Adjuntos']);
+for (const [sheet, headers] of Object.entries({
+  Control:['clave','valor'], Clientes:['client_id','name','tax_id','address','postal_code','municipality','province','phone','email','contact_person','notes','active','created_at'],
+  Localizaciones:['location_id','name','kind','active','notes','created_at','client_id','client_name','client_tax_id','maps_url'],
+  Herramientas:['tool_id','code','tracking_type','name','category','brand','model','serial','manufacture_date','purchase_date','expiry_date','expiry_ignored','attributes_json','notes','unit','minimum_stock','active','deactivated_at','deactivation_reason','source_file'],
+  Movimientos:['movement_id','tool_id','effective_date','movement_type','from_location_id','to_location_id','quantity','responsible','due_date','notes','created_at'],
+  Adjuntos:['attachment_id','tool_id','kind','slot','dropbox_path','name','mime_type','size_bytes','created_at'],
+})) assert.deepEqual(XLSX.utils.sheet_to_json(resetWorkbook.Sheets[sheet], { header:1 })[0], headers, `El reinicio debe mantener los encabezados de ${sheet}.`);
+assert.equal(parseWorkbook(serializeWorkbook(doc)).control.import_notes, '[]');
+
 // Eliminar solo localizaciones inactivas y borrar sus movimientos vinculados.
 doc = freshDoc();
 const disposableLocation = mutateDoc(doc, 'add_location', { name:'Localización no deseada', kind:'otro' }).result.id;

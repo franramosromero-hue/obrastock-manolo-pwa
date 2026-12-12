@@ -21,7 +21,7 @@ function makeResponse(data, status = 200, headers = {}) {
   const body = data instanceof Uint8Array ? data : JSON.stringify(data);
   return new Response(body, { status, headers: { ...(data instanceof Uint8Array ? {} : { 'Content-Type':'application/json' }), ...headers } });
 }
-async function setupStore({ race = false, attachmentWriteRace = false, folderConflict = false, backupFailure = false, externalToolConflict = false } = {}) {
+async function setupStore({ race = false, attachmentWriteRace = false, folderConflict = false, backupFailure = false, externalToolConflict = false, folderListRace = false, resetCleanupRace = false, deleteCleanupRace = false, attachmentFiles = [], existingBackupFiles = [] } = {}) {
   const prefs = new Map();
   prefs.set('obrastock.dropbox.auth.v1', JSON.stringify({ access_token:'fake-access', refresh_token:'', expires_at:Date.now()+60*60*1000, account:null }));
   const localStorage = { getItem:k=>prefs.has(k)?prefs.get(k):null, setItem:(k,v)=>prefs.set(k,v), removeItem:k=>prefs.delete(k) };
@@ -35,9 +35,29 @@ async function setupStore({ race = false, attachmentWriteRace = false, folderCon
   const folderPaths = new Set();
   const filePaths = new Set();
   const attachmentBytes = new Map();
+  const deleteFailurePaths = new Set();
   const progressEvents = [];
   let attachmentWriteRaceTriggered = false;
-  if (folderConflict) folderPaths.add('/Adjuntos');
+  let folderListRaceTriggered = false;
+  let resetCleanupRaceTriggered = false;
+  let deleteCleanupRaceTriggered = false;
+  let lastUploadedAttachmentPath = '';
+  const addFolderWithParents = path => {
+    let current = path;
+    while (current && current !== '/') {
+      folderPaths.add(current);
+      const slash = current.lastIndexOf('/');
+      current = slash > 0 ? current.slice(0, slash) : '/';
+    }
+  };
+  const addFile = (path, isBackup = false) => {
+    (isBackup ? backupFiles : filePaths).add(path);
+    const parent = path.slice(0, path.lastIndexOf('/')) || '/';
+    addFolderWithParents(parent);
+  };
+  if (folderConflict) addFolderWithParents('/Adjuntos');
+  for (const path of attachmentFiles) addFile(path);
+  for (const path of existingBackupFiles) addFile(path, true);
   const dropboxFetch = async (url, options = {}) => {
     const u = String(url);
     if (u.includes('/users/get_current_account')) return makeResponse({ account_id:'dbid:fake', email:'test@example.invalid', name:{display_name:'Prueba'} });
@@ -46,10 +66,12 @@ async function setupStore({ race = false, attachmentWriteRace = false, folderCon
       if (backupFiles.has(body.path)) return makeResponse({ '.tag':'file', path_display:body.path, rev:'backup-file-rev', size:100 });
       if (folderPaths.has(body.path)) return makeResponse({ '.tag':'folder', name:body.path.split('/').pop(), path_display:body.path });
       if (filePaths.has(body.path)) return makeResponse({ '.tag':'file', name:body.path.split('/').pop(), path_display:body.path, rev:'attachment-rev', size:12 });
-      if (body.path.startsWith('/Copias_de_seguridad/')) return makeResponse({ error_summary:'path/not_found/' },409);
-      metadataCalls++;
-      if (race && metadataCalls === 3) currentRev = 'rev-external';
-      return makeResponse({ '.tag':'file', name:'Modelo_inventario.xlsx', path_display:body.path, rev:currentRev, size:activeBytes.length });
+      if (body.path === '/Modelo_inventario.xlsx') {
+        metadataCalls++;
+        if (race && metadataCalls === 3) currentRev = 'rev-external';
+        return makeResponse({ '.tag':'file', name:'Modelo_inventario.xlsx', path_display:body.path, rev:currentRev, size:activeBytes.length });
+      }
+      return makeResponse({ error_summary:'path/not_found/' },409);
     }
     if (u.includes('/files/download')) {
       const path = JSON.parse(options.headers['Dropbox-API-Arg'] || '{}').path || '';
@@ -64,16 +86,32 @@ async function setupStore({ race = false, attachmentWriteRace = false, folderCon
     }
     if (u.includes('/files/delete_v2')) {
       const path=JSON.parse(options.body).path;
+      if (deleteFailurePaths.has(path)) return makeResponse({ error_summary:'server_error' },500);
+      const wasFolder=folderPaths.has(path);
       const matches=[...backupFiles,...filePaths].filter(p=>p===path||p.startsWith(`${path}/`));
       matches.forEach(p=>{backupFiles.delete(p);filePaths.delete(p);attachmentBytes.delete(p);});
-      return matches.length ? makeResponse({ metadata:{'.tag':'folder',path_display:path} }) : makeResponse({ error_summary:'path/not_found/' },409);
+      if (!matches.length && wasFolder) folderPaths.delete(path);
+      return matches.length || wasFolder ? makeResponse({ metadata:{'.tag':'folder',path_display:path} }) : makeResponse({ error_summary:'path/not_found/' },409);
     }
     if (u.includes('/files/copy_v2')) {
       const body=JSON.parse(options.body);
       backupFiles.add(body.to_path);
       return makeResponse({ metadata:{'.tag':'file',path_display:body.to_path,name:body.to_path.split('/').pop()} });
     }
-    if (u.includes('/files/list_folder')) return makeResponse({ entries:[], cursor:'test-cursor', has_more:false });
+    if (u.includes('/files/list_folder/continue')) return makeResponse({ entries:[], cursor:'test-cursor', has_more:false });
+    if (u.includes('/files/list_folder')) {
+      const body=JSON.parse(options.body || '{}');
+      const parent=body.path || '/';
+      if (folderListRace && parent === '/Adjuntos' && !folderListRaceTriggered) {
+        folderListRaceTriggered = true;
+        currentRev = 'rev-external-during-reset-list';
+      }
+      const parentOf=path=>path.slice(0,path.lastIndexOf('/')) || '/';
+      const entries=[];
+      for (const path of folderPaths) if (path !== parent && parentOf(path) === parent) entries.push({ '.tag':'folder', name:path.split('/').pop(), path_display:path, path_lower:path.toLowerCase() });
+      for (const path of [...filePaths,...backupFiles]) if (parentOf(path) === parent) entries.push({ '.tag':'file', name:path.split('/').pop(), path_display:path, path_lower:path.toLowerCase(), size:12 });
+      return makeResponse({ entries, cursor:'test-cursor', has_more:false });
+    }
     if (u.includes('/files/upload')) {
       const args = JSON.parse(options.headers['Dropbox-API-Arg']);
       uploads.push({ path:args.path, mode:args.mode });
@@ -93,7 +131,24 @@ async function setupStore({ race = false, attachmentWriteRace = false, folderCon
         }
         if (args.mode?.['.tag'] !== 'update' || args.mode.update !== currentRev) return makeResponse({ error_summary:'path/conflict/file/' },409);
         activeBytes = bytes; currentRev = `rev-${uploads.length+1}`;
-        return makeResponse({ '.tag':'file', name:'Modelo_inventario.xlsx', path_display:args.path, rev:currentRev, size:bytes.length });
+        const uploadedRev = currentRev;
+        if (resetCleanupRace && !resetCleanupRaceTriggered) {
+          resetCleanupRaceTriggered = true;
+          currentRev = 'rev-external-after-reset-save';
+        }
+        if (deleteCleanupRace && !deleteCleanupRaceTriggered && lastUploadedAttachmentPath) {
+          const uploadedBook = XLSX.read(activeBytes,{type:'array'});
+          const toolRows = XLSX.utils.sheet_to_json(uploadedBook.Sheets.Herramientas,{header:1});
+          if (toolRows.length === 1) {
+            const attachmentRows = XLSX.utils.sheet_to_json(uploadedBook.Sheets.Adjuntos,{header:1});
+            attachmentRows.push([99,1,'image',1,lastUploadedAttachmentPath,'shared-remotely.png','image/png',12,'2025-01-03T00:00:00Z']);
+            uploadedBook.Sheets.Adjuntos = XLSX.utils.aoa_to_sheet(attachmentRows);
+            activeBytes = new Uint8Array(XLSX.write(uploadedBook,{bookType:'xlsx',type:'array'}));
+            currentRev = 'rev-external-after-delete-save';
+            deleteCleanupRaceTriggered = true;
+          }
+        }
+        return makeResponse({ '.tag':'file', name:'Modelo_inventario.xlsx', path_display:args.path, rev:uploadedRev, size:bytes.length });
       }
       if (args.path.startsWith('/Copias_de_seguridad/')) {
         if (backupFailure && args.path.endsWith('/backup_complete.txt')) return makeResponse({ error_summary:'server_error' },500);
@@ -102,6 +157,7 @@ async function setupStore({ race = false, attachmentWriteRace = false, folderCon
       }
       if (filePaths.has(args.path)) return makeResponse({ error_summary:'path/conflict/file/' },409);
       filePaths.add(args.path);
+      lastUploadedAttachmentPath = args.path;
       attachmentBytes.set(args.path, bytes);
       return makeResponse({ '.tag':'file', name:args.path.split('/').pop(), path_display:args.path, rev:`attachment-${uploads.length}`, size:bytes.length });
     }
@@ -122,7 +178,7 @@ async function setupStore({ race = false, attachmentWriteRace = false, folderCon
   localStorage.setItem('obrastock.dropbox.auth.v1',JSON.stringify({ access_token:'fake-access', refresh_token:'', expires_at:Date.now()+60*60*1000, account:null }));
   await window.ObraStore.initialize();
   await window.ObraStore.loadWorkbook();
-  return { store:window.ObraStore, uploads, window, session, progressEvents, filePaths, folderPaths, attachmentBytes, getRev:()=>currentRev, getBytes:()=>activeBytes, setRev:v=>{currentRev=v;}, setRaceRev:()=>{race=true;}, getMetadataCalls:()=>metadataCalls };
+  return { store:window.ObraStore, uploads, window, session, progressEvents, filePaths, folderPaths, backupFiles, attachmentBytes, getRev:()=>currentRev, getBytes:()=>activeBytes, setRev:v=>{currentRev=v;}, setRaceRev:()=>{race=true;}, setDeleteFailure:path=>deleteFailurePaths.add(path), getMetadataCalls:()=>metadataCalls };
 }
 
 (async()=>{
@@ -242,5 +298,91 @@ async function setupStore({ race = false, attachmentWriteRace = false, folderCon
   assert.equal(orphanCleanupTest.filePaths.size,0,'Si el XLSX no llega a escribirse, elimina el archivo nuevo que quedó sin vínculo.');
   assert.equal(orphanCleanupTest.store.getState().tools.find(tool=>tool.id===1).images[0].path,'');
 
-  console.log('PASS: conflictos de Dropbox, vínculo seguro de adjuntos, progreso de guardados, adjuntos y copias, y almacenamiento XLSX.');
+  const deleteToolTest = await setupStore({ folderConflict:true });
+  deleteToolTest.store.savePrefs({ backupPolicy:'manual' });
+  await assert.rejects(deleteToolTest.store.action('delete_tool',{tool_id:1}),/Solo se pueden eliminar artículos inactivos/);
+  const deleteImageFile = { name:'herramienta.png', type:'image/png', size:pngBytes.length, arrayBuffer:async()=>pngBytes.buffer };
+  const deleteUploaded = await deleteToolTest.store.uploadAttachment(1,'image1',deleteImageFile);
+  await deleteToolTest.store.action('deactivate_tool',{tool_id:1,date:'2025-01-02',reason:'Prueba de eliminación'});
+  const deletedTool = await deleteToolTest.store.action('delete_tool',{tool_id:1});
+  assert.equal(deleteToolTest.store.getState().tools.length,0,'La ficha inactiva debe eliminarse del estado.');
+  assert.equal(deleteToolTest.store.getState().movements.length,0,'El historial de movimientos de la ficha debe eliminarse.');
+  assert.equal(deleteToolTest.filePaths.has(deleteUploaded.path),false,'El archivo físico vinculado debe borrarse de Dropbox simulado.');
+  assert.equal(deletedTool.deleted_movements,2);
+  assert.equal(deletedTool.deleted_attachments,1);
+  assert.equal(deletedTool.file_cleanup.deleted.length,1);
+  assert.equal(deletedTool.file_cleanup.failed.length,0);
+
+  const partialDeleteTest = await setupStore({ folderConflict:true });
+  partialDeleteTest.store.savePrefs({ backupPolicy:'manual' });
+  const partialImage = { name:'no_borrar.png', type:'image/png', size:pngBytes.length, arrayBuffer:async()=>pngBytes.buffer };
+  const partialUploaded = await partialDeleteTest.store.uploadAttachment(1,'image1',partialImage);
+  await partialDeleteTest.store.action('deactivate_tool',{tool_id:1,date:'2025-01-02',reason:'Prueba parcial'});
+  partialDeleteTest.setDeleteFailure(partialUploaded.path);
+  const partialDelete = await partialDeleteTest.store.action('delete_tool',{tool_id:1});
+  assert.equal(partialDeleteTest.store.getState().tools.length,0,'La ficha queda eliminada aunque Dropbox rechace borrar el archivo físico.');
+  assert.equal(partialDeleteTest.filePaths.has(partialUploaded.path),true,'El resultado parcial debe dejar intacto el archivo que Dropbox no pudo borrar.');
+  assert.equal(partialDelete.file_cleanup.failed.length,1,'La operación debe informar del archivo físico que quedó pendiente.');
+
+  const sharedDeleteRaceTest = await setupStore({ folderConflict:true, deleteCleanupRace:true });
+  sharedDeleteRaceTest.store.savePrefs({ backupPolicy:'manual' });
+  const sharedRaceImage = { name:'compartido.png', type:'image/png', size:pngBytes.length, arrayBuffer:async()=>pngBytes.buffer };
+  const sharedRaceUploaded = await sharedDeleteRaceTest.store.uploadAttachment(1,'image1',sharedRaceImage);
+  await sharedDeleteRaceTest.store.action('deactivate_tool',{tool_id:1,date:'2025-01-02',reason:'Conflicto de adjunto compartido'});
+  const sharedRaceDelete = await sharedDeleteRaceTest.store.action('delete_tool',{tool_id:1});
+  assert.equal(sharedDeleteRaceTest.filePaths.has(sharedRaceUploaded.path),true,'Si una revisión remota vuelve a referenciar el archivo tras borrar la ficha, se debe conservar.');
+  assert.equal(sharedRaceDelete.file_cleanup.still_referenced.length,1);
+  assert.equal(sharedRaceDelete.file_cleanup.failed.length,0);
+
+  const oldBackupFile = '/Copias_de_seguridad/backup_legacy/Modelo_inventario.xlsx';
+  const resetTest = await setupStore({
+    attachmentFiles:['/Adjuntos/orphan.bin','/Adjuntos/nested/no_vinculado.pdf','/Otra_carpeta/conservar.txt'],
+    existingBackupFiles:[oldBackupFile],
+  });
+  resetTest.store.savePrefs({ backupPolicy:'daily', retention:1, theme:'light' });
+  const resetPrefs = JSON.stringify(resetTest.store.getPrefs());
+  const resetAuth = resetTest.store.getAuth()?.access_token;
+  const resetResult = await resetTest.store.action('reset_database');
+  assert.equal(resetResult.file_cleanup.complete,true,JSON.stringify(resetResult.file_cleanup));
+  assert.equal(resetResult.file_cleanup.deleted.length,2,'El reinicio debe borrar también archivos huérfanos y los anidados en subcarpetas.');
+  assert.equal(resetTest.filePaths.has('/Adjuntos/orphan.bin'),false);
+  assert.equal(resetTest.filePaths.has('/Adjuntos/nested/no_vinculado.pdf'),false);
+  assert.equal(resetTest.filePaths.has('/Otra_carpeta/conservar.txt'),true,'El reinicio no debe borrar archivos fuera de la carpeta configurada.');
+  assert.equal(resetTest.backupFiles.has(oldBackupFile),true,'Las copias de seguridad existentes deben conservarse aunque la retención esté limitada.');
+  assert.deepEqual(JSON.parse(JSON.stringify(resetTest.store.getPrefs())),JSON.parse(resetPrefs),'El reinicio no debe cambiar preferencias locales.');
+  assert.equal(resetTest.store.getAuth()?.access_token,resetAuth,'El reinicio no debe desconectar Dropbox.');
+  assert.equal(resetTest.store.getState().tools.length,0);
+  assert.equal(resetTest.store.getState().locations.length,0);
+  assert.equal(resetTest.store.getState().clients.length,0);
+  assert.equal(resetTest.store.getState().movements.length,0);
+  assert.deepEqual(JSON.parse(JSON.stringify(resetTest.store.getState().import_notes)),[]);
+  const resetBook = XLSX.read(resetTest.getBytes(),{type:'array'});
+  assert.deepEqual(resetBook.SheetNames,['Control','Clientes','Localizaciones','Herramientas','Movimientos','Adjuntos'],'El reinicio conserva las hojas del libro.');
+  assert.deepEqual(XLSX.utils.sheet_to_json(resetBook.Sheets.Herramientas,{header:1})[0],['tool_id','code','tracking_type','name','category','brand','model','serial','manufacture_date','purchase_date','expiry_date','expiry_ignored','attributes_json','notes','unit','minimum_stock','active','deactivated_at','deactivation_reason','source_file']);
+  assert.ok(resetTest.backupFiles.size >= 3,'La política diaria puede crear una copia previa, sin borrar las anteriores.');
+
+  const resetRaceTest = await setupStore({ attachmentFiles:['/Adjuntos/no_tocar.png'], folderListRace:true });
+  resetRaceTest.store.savePrefs({ backupPolicy:'manual' });
+  await assert.rejects(resetRaceTest.store.action('reset_database'),error=>error.code==='DROPBOX_WORKBOOK_REVISION_CONFLICT' && error.synced,'Si el libro cambia mientras se prepara el reinicio, debe abortarse antes de borrar archivos.');
+  assert.equal(resetRaceTest.filePaths.has('/Adjuntos/no_tocar.png'),true,'Un conflicto concurrente no debe borrar adjuntos.');
+  assert.equal(resetRaceTest.store.getState().tools.length,1,'Un conflicto concurrente no debe vaciar el libro.');
+
+  const resetCleanupRaceTest = await setupStore({ attachmentFiles:['/Adjuntos/proteger.png'], resetCleanupRace:true });
+  resetCleanupRaceTest.store.savePrefs({ backupPolicy:'manual' });
+  const resetCleanupRace = await resetCleanupRaceTest.store.action('reset_database');
+  assert.equal(resetCleanupRace.file_cleanup.complete,false,'Si el libro cambia justo después del reinicio, la limpieza física debe marcarse incompleta.');
+  assert.ok(resetCleanupRace.file_cleanup.scan_errors.some(message=>/volvió a cambiar/.test(message)));
+  assert.equal(resetCleanupRaceTest.filePaths.has('/Adjuntos/proteger.png'),true,'Si cambia la revisión después del reinicio, los archivos no deben borrarse.');
+  assert.equal(resetCleanupRaceTest.store.getState().tools.length,0,'La escritura vacía queda guardada aunque la limpieza se detenga por un cambio posterior.');
+
+  const unsafeResetTest = await setupStore();
+  unsafeResetTest.store.savePrefs({ attachmentsPath:'/' });
+  await assert.rejects(unsafeResetTest.store.action('reset_database'),/raíz de Dropbox/,'El reinicio debe impedir que la ruta de adjuntos sea la raíz de Dropbox.');
+  assert.equal(unsafeResetTest.store.getState().tools.length,1);
+  const overlapResetTest = await setupStore();
+  overlapResetTest.store.savePrefs({ attachmentsPath:'/Copias_de_seguridad/Adjuntos' });
+  await assert.rejects(overlapResetTest.store.action('reset_database'),/se solapa con la carpeta de copias/,'El reinicio debe proteger cualquier copia que pudiera quedar dentro de Adjuntos.');
+  assert.equal(overlapResetTest.store.getState().tools.length,1);
+
+  console.log('PASS: conflictos de Dropbox, eliminación segura de fichas inactivas y reinicio completo con Dropbox simulado, adjuntos y copias.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

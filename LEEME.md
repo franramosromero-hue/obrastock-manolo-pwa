@@ -1,4 +1,4 @@
-# ObraStock PWA 0.4.15 · guía rápida
+# ObraStock PWA 0.4.17 · guía rápida
 
 ## Qué cambia
 
@@ -6,11 +6,13 @@ Esta versión es una **aplicación web instalable e independiente en cada dispos
 
 - Libro activo preparado en Dropbox: `/Apps/ObraStockManolo/Modelo_inventario.xlsx`.
 - Se han importado **4 localizaciones, 20 fichas y 24 movimientos** desde una copia de la base SQLite anterior. El archivo SQLite original no se modificó.
-- La página **Clientes** permite buscar, crear, editar, desactivar y reactivar clientes. Guarda razón social/nombre, CIF/NIF, dirección, código postal, municipio, provincia, teléfono, email, contacto y observaciones.
+- La página **Clientes** permite buscar, crear y editar clientes, además de desactivar y reactivar sus fichas. También puedes **Eliminar** una ficha inactiva: primero hay que desactivarla. La eliminación no borra obras/localizaciones ni movimientos; quita la asociación y conserva el nombre y CIF/NIF como datos históricos. Al editar una localización, puedes quitar ese histórico expresamente o vincular otro cliente.
 - En los formularios de creación y edición de localizaciones puedes buscar un cliente en la tabla y vincularlo; usa doble clic en ordenador o un toque en móvil/tablet. La ficha muestra el nombre y CIF/NIF. La asociación puede cambiarse o quitarse después.
 - **Localizaciones** usa una tabla buscable, ordenada por tipo (Almacén, Taller, Obras y otros). Al hacer doble clic en ordenador o tocar una fila en móvil/tablet, se abre una vista a pantalla completa con el contenido actual sincronizado, sin historial. Desde la tabla puedes editar, desactivar o reactivar; también eliminar una localización inactiva tras confirmar que se borrarán sus movimientos vinculados.
 - En la versión 0.4.14 ya no se muestra el aviso amarillo de revisión de datos de origen en Resumen e Inventario. Las notas de importación se conservan en el libro; solo se oculta el aviso.
 - En Configuración, **Limpiar caché de ObraStock y recargar** fuerza una comprobación del service worker y renueva solo la caché propia de la PWA. Requiere Internet; no borra la caché general del navegador, el libro, los adjuntos ni los ajustes locales.
+- En **Inventario**, al filtrar por inactivos, **Eliminar** borra una ficha con confirmación, sus movimientos y referencias de adjuntos. Después de guardar el XLSX, intenta borrar los archivos vinculados en Dropbox; los archivos aún compartidos por otra ficha se conservan.
+- **Configuración → Reiniciar base de datos** exige marcar una casilla y confirmar otra vez. Vacía las filas de las hojas de datos y las notas de importación, y borra todos los archivos dentro de la carpeta de adjuntos configurada, también los no vinculados en el XLSX y los que estén en subcarpetas. Conserva las hojas/encabezados, conexión, preferencias locales y copias existentes. Por seguridad, la ruta de adjuntos no puede ser `/` ni coincidir o solaparse con la del libro o la carpeta de copias. Si la limpieza no se completa, la app lo informa y permite reintentar.
 - En el formulario de localización puedes pegar un enlace HTTPS de Google Maps. En la tabla aparece **Ver en Google Maps**, que abre otra pestaña; al editar, el botón **Copiar** copia la dirección para compartirla.
 - El libro utiliza las hojas `Control`, `Clientes`, `Localizaciones`, `Herramientas`, `Movimientos` y `Adjuntos`. La columna opcional `maps_url` lleva el esquema a 1.2; los libros antiguos siguen funcionando y se amplían al guardar por primera vez.
 - El programa y sus archivos estáticos no contienen el inventario. El código puede estar en un repositorio público; los datos y las autorizaciones permanecen en Dropbox y en cada navegador.
@@ -45,9 +47,10 @@ En **Configuración** puedes:
 - conectar o desconectar Dropbox solo en ese dispositivo, o sincronizar de nuevo;
 - elegir tema claro u oscuro;
 - activar, cambiar o quitar una contraseña local;
-- elegir copias manuales, antes de cada cambio, diarias o semanales, su carpeta y cuántas conservar.
+- elegir copias manuales, antes de cada cambio, diarias o semanales, su carpeta y cuántas conservar;
+- reiniciar la base con una confirmación adicional, respetando la política de copia configurada y sin aplicar la limpieza de retención durante ese reinicio para conservar las copias que ya existían.
 
-Valores iniciales acordados: **copia diaria y conservar las últimas 10**. La copia diaria se crea al guardar el primer cambio del día, mientras la app está abierta y conectada; si el libro no cambia ese día, no se genera. Al superar diez copias, se eliminan las más antiguas. Incluye una copia del libro y los adjuntos vinculados. No es un proceso programado cuando la PWA está cerrada o suspendida. Puedes cambiar la política y el límite en Configuración; esos ajustes siguen siendo independientes por dispositivo.
+Valores iniciales acordados: **copia diaria y conservar las últimas 10**. La copia diaria se crea al guardar el primer cambio del día, mientras la app está abierta y conectada; si el libro no cambia ese día, no se genera. En los guardados normales, al superar diez copias se eliminan las más antiguas. Incluye una copia del libro y los adjuntos vinculados. No es un proceso programado cuando la PWA está cerrada o suspendida. Puedes cambiar la política y el límite en Configuración; esos ajustes siguen siendo independientes por dispositivo.
 
 La contraseña local es opcional y se guarda como verificador PBKDF2; bloquea la interfaz de esa instalación tras 30 minutos de inactividad. **No cifra los archivos de Dropbox ni sustituye la protección de la cuenta o del dispositivo.** La autorización y los tokens OAuth también quedan almacenados en el navegador de ese dispositivo; no se suben al repositorio ni al libro.
 

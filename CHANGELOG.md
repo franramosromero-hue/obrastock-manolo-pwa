@@ -1,6 +1,20 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # Registro de cambios de ObraStock PWA
 
+## 0.4.17 · 9 de diciembre de 2026
+
+- En **Clientes**, las fichas inactivas ahora ofrecen **Eliminar** además de Reactivar. Un cliente activo debe desactivarse primero; la interfaz confirma la operación y el almacenamiento también la bloquea si sigue activo.
+- Eliminar quita únicamente la ficha del cliente y desvincula su identificador de las localizaciones. Conserva las obras/localizaciones, herramientas, movimientos y todo su historial; el nombre y CIF/NIF copiados quedan como datos históricos, usando los de la ficha eliminada solo si falta alguna copia.
+- Al editar una localización sin cliente asociado, el histórico se conserva por defecto y se puede quitar expresamente desde el formulario o sustituir vinculando otro cliente.
+- Pruebas verifican el rechazo de clientes activos, la conservación de copias históricas y movimientos tras guardar/leer el XLSX. No cambia el esquema XLSX 1.2.
+
+## 0.4.16 · 9 de diciembre de 2026
+
+- Añadida la acción **Eliminar** para artículos inactivos del Inventario, con confirmación. Borra la ficha, todos sus movimientos y referencias de adjuntos en el XLSX; tras guardar con control de revisión, intenta borrar los archivos físicos vinculados en Dropbox. Un archivo compartido por otra ficha se conserva y los fallos de limpieza se informan.
+- Añadido en **Configuración** el reinicio completo de la base, protegido por casilla y confirmación. Vacía Clientes, Localizaciones, Herramientas, Movimientos, Adjuntos y notas de importación; conserva hojas/encabezados, conexión, preferencias locales y copias existentes.
+- El reinicio borra todos los archivos de la carpeta de adjuntos configurada, incluidos huérfanos y archivos en subcarpetas. Protege la ruta raíz, el libro y las copias; respeta la política automática de copias y no aplica la retención durante el reinicio para no borrar copias preexistentes. Si la revisión del libro cambia durante la limpieza, se detiene antes de borrar más archivos.
+- Pruebas de almacenamiento y Dropbox simulado cubren eliminación, limpieza recursiva, preservación de copias, rutas inseguras y conflictos de revisión. No se requiere migrar el esquema XLSX 1.2.
+
 ## 0.4.15 · 9 de diciembre de 2026
 
 - Añadido en **Configuración** el botón **Limpiar caché de ObraStock y recargar**. Comprueba la conexión y si hay una actualización, reconstruye únicamente la caché propia de la PWA y vuelve a cargarla. No borra la caché general del navegador, datos o adjuntos de Dropbox ni preferencias locales; requiere Internet.

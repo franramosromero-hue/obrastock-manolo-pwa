@@ -9,6 +9,13 @@
 .settings-form{display:grid;gap:14px}
 .settings-form-footer{display:flex;justify-content:space-between;align-items:center;gap:12px;padding-top:3px}
 .settings-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:13px}
+.reset-card{border-color:rgba(240,132,132,.22)}
+.reset-card .settings-card-icon{background:var(--red-wash);color:var(--red)}
+.reset-warning{margin-bottom:12px}
+.reset-warning code{font-size:inherit;color:inherit;overflow-wrap:anywhere}
+.reset-guard{padding:11px 12px;border:1px solid rgba(240,132,132,.16);border-radius:10px;background:rgba(240,132,132,.035)}
+.reset-availability{margin:9px 2px 0}
+#resetDatabaseBtn{min-width:156px}
 .connection-summary{display:flex;gap:10px;align-items:center;border:1px solid var(--line-soft);border-radius:11px;background:rgba(255,255,255,.018);padding:11px 12px}
 .connection-summary .status-dot{width:9px;height:9px}
 .connection-summary strong,.connection-summary small{display:block}
@@ -105,6 +112,8 @@ html[data-theme="light"] .expiry-row{background:rgba(183,70,70,.04)}
 html[data-theme="light"] .expiry-row-title{color:#714444}
 html[data-theme="light"] .expiry-row-meta{color:#886b6b}
 html[data-theme="light"] .settings-card{background:linear-gradient(155deg,#fff,#f8fbfc)}
+html[data-theme="light"] .reset-card{border-color:rgba(183,70,70,.22)}
+html[data-theme="light"] .reset-guard{border-color:rgba(183,70,70,.16);background:rgba(183,70,70,.035)}
 html[data-theme="light"] .connection-summary{background:#f5f9fa}
 html[data-theme="light"] .theme-choice{background:#f4f8f9}
 html[data-theme="light"] .form-field input[type="file"]{background:#f5f9fa;color:#4a626c}

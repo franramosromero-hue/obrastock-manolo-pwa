@@ -306,6 +306,8 @@ function renderSettings() {
   const createButton = connected && missingBook
     ? `<button class="button button-secondary" data-action="dropbox-create-workbook" type="button">Crear un libro vacío aquí</button>` : '';
   const themeButton = theme => `<button class="theme-choice ${prefs.theme === theme ? 'selected' : ''}" data-action="set-theme" data-theme="${theme}" type="button" aria-pressed="${prefs.theme === theme}"><span class="theme-preview ${theme}"></span><span>${theme === 'dark' ? 'Oscuro' : 'Claro'}</span></button>`;
+  const resetReady = connected && workbookLoaded;
+  const resetRequirement = !connected ? 'Conecta Dropbox en este dispositivo para habilitar el reinicio.' : !workbookLoaded ? 'Carga primero el libro XLSX desde Dropbox para habilitar el reinicio.' : 'La base está cargada y lista para reiniciar.';
   const passStatus = prefs.localPassword ? 'Activa en este dispositivo' : 'Desactivada en este dispositivo';
   return `${header('Configuración', PAGE_INFO.settings[1])}
     <div class="settings-grid">
@@ -334,6 +336,14 @@ function renderSettings() {
         <div class="settings-card-heading"><div class="settings-card-icon">↻</div><div><h2>Caché de la aplicación</h2><p>Úsalo si ObraStock sigue mostrando una versión antigua.</p></div></div>
         <div class="inline-info" style="margin-bottom:12px"><span class="info-badge">i</span><span>El botón renueva solo la caché de ObraStock y recarga la aplicación; no puede borrar la caché general del navegador ni la de otros sitios. Necesita Internet. No borra el libro ni los adjuntos de Dropbox, la App Key, la autorización ni los ajustes de este dispositivo.</span></div>
         <div class="settings-actions"><button class="button button-secondary" data-action="refresh-app-cache" type="button">Limpiar caché de ObraStock y recargar</button></div>
+      </section>
+
+      <section class="panel settings-card settings-card-wide reset-card">
+        <div class="settings-card-heading"><div class="settings-card-icon">!</div><div><h2>Reiniciar base de datos</h2><p>Operación destructiva; vacía el contenido del XLSX sin crear otra plantilla.</p></div></div>
+        <div class="inline-info warn reset-warning"><span class="info-badge">!</span><span>Se borrarán todas las filas de Clientes, Localizaciones, Herramientas, Movimientos y Adjuntos, además de las notas de importación. También se eliminarán todos los archivos que haya dentro de <code>${escapeHtml(prefs.attachmentsPath)}</code>, incluso si no aparecen en el libro y también dentro de sus subcarpetas. Se conservarán las hojas y encabezados, la conexión, las preferencias locales y las copias de seguridad existentes. No se podrá deshacer desde ObraStock.</span></div>
+        <div class="reset-guard"><label class="check-line" for="resetDatabaseAck"><input id="resetDatabaseAck" type="checkbox" ${resetReady ? '' : 'disabled'}><span>He leído la advertencia y autorizo el reinicio completo de la base y la carpeta de adjuntos indicada.</span></label></div>
+        <p class="field-help reset-availability">${escapeHtml(resetRequirement)}</p>
+        <div class="settings-actions"><button id="resetDatabaseBtn" class="button button-danger" data-action="reset-database" type="button" disabled aria-disabled="true">Reiniciar base</button></div>
       </section>
 
       <section class="panel settings-card">
@@ -698,8 +708,9 @@ function renderInventoryRows() {
       actions += tool.tracking_type === 'individual'
         ? `<button class="row-link" data-action="assign-tool" data-id="${tool.id}" type="button">Trasladar</button>`
         : `<button class="row-link" data-action="quantity-move" data-id="${tool.id}" type="button">Mover stock</button>`;
-    } else if (tool.tracking_type === 'individual') {
-      actions += `<button class="row-link" data-action="reactivate-tool" data-id="${tool.id}" type="button">Reactivar</button>`;
+    } else {
+      if (tool.tracking_type === 'individual') actions += `<button class="row-link" data-action="reactivate-tool" data-id="${tool.id}" type="button">Reactivar</button>`;
+      actions += `<button class="row-link danger" data-action="delete-tool" data-id="${tool.id}" type="button" aria-label="Eliminar definitivamente ${escapeHtml(tool.name)}">Eliminar</button>`;
     }
     return `<tr>
       <td><div class="cell-primary">${code}</div>${title}</td>
@@ -720,7 +731,7 @@ function renderClients() {
       </div>
       <div class="table-wrap"><table class="client-table"><thead><tr><th>Razón social / nombre</th><th>Municipio / provincia</th><th>Persona de contacto</th><th>Teléfono / email</th><th>Estado</th><th>Acciones</th></tr></thead><tbody id="clientRows"></tbody></table></div>
     </section>
-    <p class="muted" style="margin:10px 3px 0">Desactivar un cliente lo conserva en el historial y no elimina su vínculo con las localizaciones existentes.</p>`;
+    <p class="muted" style="margin:10px 3px 0">Desactivar un cliente conserva sus vínculos. Si eliminas una ficha inactiva, las localizaciones y sus movimientos permanecen; el nombre y CIF/NIF quedan como datos históricos sin asociación activa.</p>`;
 }
 function renderClientRows() {
   const tbody = $('#clientRows');
@@ -741,7 +752,7 @@ function renderClientRows() {
     const location = [client.municipality, client.province].filter(Boolean).join(' · ') || '—';
     const actions = `<button class="row-link" data-action="edit-client" data-id="${client.id}" type="button">Editar</button>${client.active
       ? `<button class="row-link danger" data-action="deactivate-client" data-id="${client.id}" type="button">Desactivar</button>`
-      : `<button class="row-link" data-action="reactivate-client" data-id="${client.id}" type="button">Reactivar</button>`}`;
+      : `<button class="row-link" data-action="reactivate-client" data-id="${client.id}" type="button">Reactivar</button><button class="row-link danger" data-action="delete-client" data-id="${client.id}" type="button" aria-label="Eliminar definitivamente ${escapeHtml(client.name)}">Eliminar</button>`}`;
     return `<tr>
       <td><div class="cell-primary">${escapeHtml(client.name)}</div><div class="cell-secondary">${client.tax_id ? `CIF/NIF · ${escapeHtml(client.tax_id)}` : 'Sin CIF/NIF'}</div></td>
       <td>${escapeHtml(location)}<div class="cell-secondary">${escapeHtml([client.postal_code, client.address].filter(Boolean).join(' · ') || '')}</div></td>
@@ -784,6 +795,25 @@ function clientAction(id, active) {
   }).catch(error => toast(error.message, 'error'));
 }
 
+async function deleteClientAction(id) {
+  const client = (state.clients || []).find(row => String(row.id) === String(id));
+  if (!client) return;
+  if (client.active) { toast('Desactiva primero el cliente antes de eliminarlo.', 'error'); return; }
+  const linkedLocations = (state.locations || []).filter(location => Number(location.client_id) === Number(client.id)).length;
+  const linkedLabel = linkedLocations === 1 ? '1 localización/obra vinculada' : `${linkedLocations} localizaciones/obras vinculadas`;
+  const warning = `¿Eliminar definitivamente la ficha de «${client.name}»?\n\nSolo se eliminará el registro del cliente. Se conservarán ${linkedLabel} y todos sus movimientos e historial. Se quitará la asociación con el cliente, manteniendo su nombre y CIF/NIF como datos históricos en cada localización vinculada.\n\nLa eliminación no se puede deshacer desde ObraStock. ¿Continuar?`;
+  if (!window.confirm(warning)) return;
+  try {
+    const result = await postAction('delete_client', { id:client.id });
+    await loadState();
+    const count = Number(result?.unlinked_locations || 0);
+    const savedLocationsLabel = count === 1 ? '1 localización/obra' : `${count} localizaciones/obras`;
+    toast(`Ficha de «${client.name}» eliminada. Se conservaron ${savedLocationsLabel} y sus historiales; el nombre y CIF/NIF quedan como datos históricos.`);
+  } catch (error) {
+    if (error.code === 'DROPBOX_WORKBOOK_REVISION_CONFLICT' && error.synced) await loadState({ silent:true });
+    toast(error.message || 'No se pudo eliminar la ficha del cliente.', 'error');
+  }
+}
 function locationTypeOrder(kind) { return ({ almacen:0, taller:1, obra:2, otro:3 })[kind] ?? 4; }
 function sortLocationsForDisplay(locations) {
   return [...locations].sort((a, b) => locationTypeOrder(a.kind) - locationTypeOrder(b.kind)
@@ -819,8 +849,11 @@ function renderLocationRows() {
   }
   tbody.innerHTML = filtered.map(loc => {
     const counts = locationCounts(loc.id);
-    const client = loc.client_name || loc.client_tax_id
-      ? `<div class="cell-primary">${escapeHtml(loc.client_name || 'Cliente')}</div><div class="cell-secondary">CIF/NIF · ${escapeHtml(loc.client_tax_id || 'No indicado')}</div>`
+    const hasClientSnapshot = !!(loc.client_name || loc.client_tax_id);
+    const linkedClient = (state.clients || []).find(row => String(row.id) === String(loc.client_id));
+    const historicalClient = hasClientSnapshot && !linkedClient;
+    const client = hasClientSnapshot
+      ? `<div class="cell-primary">${escapeHtml(loc.client_name || 'Cliente')}</div><div class="cell-secondary">CIF/NIF · ${escapeHtml(loc.client_tax_id || 'No indicado')}${historicalClient ? ' · Histórico' : ''}</div>`
       : `<span class="muted">Sin cliente</span>`;
     const content = `<div class="cell-primary">${counts.individual} ${counts.individual === 1 ? 'máquina' : 'máquinas'}</div><div class="cell-secondary">${formatNumber(counts.quantity)} unidades agrupadas</div>`;
     const status = `<span class="status-chip ${loc.active ? 'active' : 'inactive'}">${loc.active ? 'Activa' : 'Inactiva'}</span>`;
@@ -1125,7 +1158,9 @@ function locationClientSelectionMarkup(client, fallbackName = '', fallbackTaxId 
   const name = client?.name || fallbackName;
   const taxId = client?.tax_id || fallbackTaxId;
   if (!name && !taxId) return `<span class="client-picker-empty-selection">Sin cliente asociado.</span>`;
-  return `<span class="client-picker-current-details"><strong>${escapeHtml(name || 'Cliente')}</strong><small>CIF/NIF · ${escapeHtml(taxId || 'No indicado')}${client && !client.active ? ' · Inactivo' : ''}</small></span><button class="button button-quiet button-small" data-action="clear-location-client" type="button">Quitar</button>`;
+  const historical = !client;
+  const status = client ? (!client.active ? ' · Inactivo' : '') : ' · Histórico, sin vínculo';
+  return `<span class="client-picker-current-details"><strong>${escapeHtml(name || 'Cliente')}</strong><small>CIF/NIF · ${escapeHtml(taxId || 'No indicado')}${status}</small></span><button class="button button-quiet button-small" data-action="clear-location-client" type="button">${historical ? 'Quitar histórico' : 'Quitar'}</button>`;
 }
 function renderLocationClientRows(term = '', selectedId = '') {
   const q = normalize(term);
@@ -1143,6 +1178,8 @@ function selectLocationClient(id = '') {
   const client = id === '' ? null : (state.clients || []).find(row => String(row.id) === String(id));
   if (id !== '' && !client) return;
   input.value = client ? String(client.id) : '';
+  const historyAction = $('#locationClientSnapshotAction', $('#modalRoot'));
+  if (historyAction) historyAction.value = client ? '' : 'clear';
   const selected = $('#locationClientSelected', $('#modalRoot'));
   if (selected) selected.innerHTML = locationClientSelectionMarkup(client);
   $$('#locationClientRows [data-location-client-choice]', $('#modalRoot')).forEach(row => {
@@ -1159,6 +1196,7 @@ function openLocationModal(id = null) {
   const selectedMarkup = currentClient
     ? locationClientSelectionMarkup(currentClient)
     : locationClientSelectionMarkup(null, loc?.client_name || '', loc?.client_tax_id || '');
+  const clientSnapshotAction = !currentClient && (loc?.client_name || loc?.client_tax_id) ? 'keep' : '';
   const body = `<div class="form-grid">
     ${field('Nombre', 'name', loc?.name || '', { required:true, placeholder:'Ejemplo: Obra Calle Mayor' })}
     ${selectField('Tipo', 'kind', kindOptions, { required:true })}
@@ -1173,10 +1211,11 @@ function openLocationModal(id = null) {
     <div class="form-section-title">Cliente asociado (opcional)</div>
     <div class="client-picker form-field full">
       <input type="hidden" id="locationClientId" name="client_id" value="${escapeHtml(selectedClientId)}">
+      <input type="hidden" id="locationClientSnapshotAction" name="client_snapshot_action" value="${clientSnapshotAction}">
       <div class="client-picker-selection" id="locationClientSelected" aria-live="polite">${selectedMarkup}</div>
       <label for="locationClientSearch">Buscar cliente</label>
       <input id="locationClientSearch" type="search" placeholder="Nombre, CIF/NIF, municipio o contacto…" autocomplete="off">
-      <small>En ordenador, haz doble clic en una fila. En móvil o tablet, toca una vez. Se puede quitar o cambiar la selección.</small>
+      <small>En ordenador, haz doble clic en una fila. En móvil o tablet, toca una vez. Si se elimina una ficha de cliente, sus obras conservan el nombre y CIF/NIF como datos históricos hasta que los quites o vincules otro cliente.</small>
       <div class="client-picker-table-wrap"><table class="client-picker-table"><thead><tr><th>Razón social / nombre</th><th>CIF/NIF</th><th>Municipio / provincia</th><th>Estado</th></tr></thead><tbody id="locationClientRows">${renderLocationClientRows('', selectedClientId)}</tbody></table></div>
     </div>
     ${textareaField('Observaciones', 'notes', loc?.notes || '', { full:true, rows:2, placeholder:'Opcional' })}
@@ -1211,10 +1250,16 @@ function renderLocationCurrentInventory(result) {
   }).join('');
   return `${summary}<div class="table-wrap location-current-table-wrap"><table class="location-current-table"><thead><tr><th>Código</th><th>Herramienta / material</th><th>Control</th><th>Cantidad actual</th><th>Responsable</th><th>Devolución prevista</th></tr></thead><tbody>${htmlRows}</tbody></table></div><p class="muted location-current-note">Consulta actualizada al abrir. No se muestra el historial de movimientos.</p>`;
 }
+function locationClientDescription(location) {
+  if (!location.client_name && !location.client_tax_id) return '';
+  const linkedClient = (state.clients || []).find(row => String(row.id) === String(location.client_id));
+  const status = linkedClient ? (!linkedClient.active ? ' · Inactivo' : '') : ' · Histórico, sin vínculo';
+  return `${location.client_name || 'Cliente'}${location.client_tax_id ? ` · CIF/NIF ${location.client_tax_id}` : ''}${status}`;
+}
 async function openLocationContents(id) {
   const location = getLocation(id);
   if (!location) return;
-  const description = [kindLabel(location.kind), location.client_name ? `${location.client_name}${location.client_tax_id ? ` · CIF/NIF ${location.client_tax_id}` : ''}` : ''].filter(Boolean).join(' · ');
+  const description = [kindLabel(location.kind), locationClientDescription(location)].filter(Boolean).join(' · ');
   openModal({
     title:location.name, description, kicker:'CONTENIDO ACTUAL', wide:true, fullScreen:true,
     body:`<div id="locationCurrentContents" class="location-current-root location-current-loading"><span class="spinner"></span><span>Cargando el contenido actual de Dropbox…</span></div>`,
@@ -1232,7 +1277,7 @@ async function openLocationContents(id) {
     if (!$('#modalRoot .modal') || $('#modalRoot .modal').dataset.locationInventoryId !== String(location.id)) return;
     const liveLocation = getLocation(location.id) || location;
     $('#modalTitle').textContent = liveLocation.name;
-    const liveDescription = [kindLabel(liveLocation.kind), liveLocation.client_name ? `${liveLocation.client_name}${liveLocation.client_tax_id ? ` · CIF/NIF ${liveLocation.client_tax_id}` : ''}` : ''].filter(Boolean).join(' · ');
+    const liveDescription = [kindLabel(liveLocation.kind), locationClientDescription(liveLocation)].filter(Boolean).join(' · ');
     const descriptionNode = $('#modalDescription');
     if (descriptionNode) descriptionNode.textContent = liveDescription;
     const content = $('#locationCurrentContents');
@@ -1367,6 +1412,80 @@ function openReactivateTool(id) {
     return `La herramienta ${tool.code} vuelve a estar activa.`;
   }});
 }
+async function deleteInactiveTool(id) {
+  const tool = getTool(id);
+  if (!tool) return;
+  if (tool.active) { toast('Solo se pueden eliminar artículos inactivos.', 'error'); return; }
+  const label = tool.code ? `${tool.code} · ${tool.name}` : tool.name;
+  const warning = `¿Eliminar definitivamente «${label}»?\n\nSe borrarán la ficha, todo su historial de movimientos y las referencias a sus adjuntos. También se intentarán eliminar de Dropbox los archivos vinculados. Si un archivo sigue compartido por otra ficha, se conservará para no romper ese vínculo.\n\nLa eliminación no se puede deshacer desde ObraStock. ¿Continuar?`;
+  if (!window.confirm(warning)) return;
+  try {
+    const result = await postAction('delete_tool', { tool_id:tool.id });
+    await loadState();
+    const cleanup = result?.file_cleanup || { deleted:[], missing:[], still_referenced:[], failed:[] };
+    const failedCount = (cleanup.failed || []).length;
+    const sharedCount = (cleanup.still_referenced || []).length;
+    if (failedCount) {
+      toast(`La ficha «${label}» se eliminó, pero no se pudieron borrar ${failedCount} archivo(s) físico(s) de Dropbox. Revisa esos archivos manualmente.`, 'error');
+    } else if (sharedCount) {
+      toast(`Ficha «${label}» eliminada con ${result.deleted_movements || 0} movimiento(s). Se conservaron ${sharedCount} archivo(s) que siguen vinculados a otra ficha.`);
+    } else {
+      const fileCount = (cleanup.deleted || []).length;
+      toast(`Ficha «${label}» eliminada con ${result.deleted_movements || 0} movimiento(s)${fileCount ? ` y ${fileCount} archivo(s) de Dropbox` : ''}.`);
+    }
+  } catch (error) {
+    if (error.code === 'DROPBOX_WORKBOOK_REVISION_CONFLICT' && error.synced) await loadState({ silent:true });
+    toast(error.message || 'No se pudo eliminar la ficha.', 'error');
+  }
+}
+async function resetDatabaseAction() {
+  const checkbox = $('#resetDatabaseAck');
+  const button = $('#resetDatabaseBtn');
+  if (!checkbox?.checked) { toast('Marca la casilla de confirmación antes de reiniciar la base.', 'error'); return; }
+  if (!window.ObraStore.getAuth()?.access_token || !workbookLoaded) { toast('Conecta Dropbox y carga el libro antes de reiniciar la base.', 'error'); return; }
+  const attachmentsPath = window.ObraStore.getPrefs().attachmentsPath;
+  const warning = `Vas a vaciar el libro XLSX y borrar todos los archivos dentro de «${attachmentsPath}», también los no vinculados en Adjuntos y los de sus subcarpetas. Se mantendrán las hojas y sus encabezados, la conexión, las preferencias locales y las copias de seguridad existentes. No se puede deshacer desde ObraStock.\n\n¿Confirmas el reinicio completo?`;
+  if (!window.confirm(warning)) return;
+  if (button) { button.disabled = true; button.textContent = 'Reiniciando…'; button.setAttribute('aria-disabled', 'true'); }
+  try {
+    const result = await postAction('reset_database');
+    await loadState({ useCurrent:true });
+    const cleanup = result?.file_cleanup || { deleted:[], missing:[], failed:[], scan_errors:[], remaining:[], complete:false };
+    if (!cleanup.complete) {
+      const failedCount = (cleanup.failed || []).length + (cleanup.scan_errors || []).length;
+      const retryCheck = $('#resetDatabaseAck');
+      const retryButton = $('#resetDatabaseBtn');
+      if (retryCheck && retryButton) {
+        retryCheck.checked = true;
+        retryButton.disabled = false;
+        retryButton.setAttribute('aria-disabled', 'false');
+      }
+      toast(`La base ya se vació, pero la limpieza de Adjuntos quedó incompleta (${failedCount || (cleanup.remaining || []).length} problema(s)). Vuelve a intentarlo con la casilla marcada o revisa Dropbox.`, 'error');
+      return;
+    }
+    toast(`Base reiniciada. Se eliminaron ${cleanup.deleted.length} archivo(s) de Adjuntos; se conservaron la configuración y las copias de seguridad existentes.`);
+  } catch (error) {
+    const current = window.ObraStore.getState();
+    if (current) {
+      state = current;
+      workbookLoaded = true;
+      loadError = '';
+      const navCount = $('#navInventoryCount');
+      if (navCount) navCount.textContent = String(current.tools.filter(tool => tool.active).length);
+      renderPage();
+      updateConnectionStatus();
+    }
+    const retryCheck = $('#resetDatabaseAck');
+    const retryButton = $('#resetDatabaseBtn');
+    if (retryCheck && retryButton) {
+      retryCheck.checked = true;
+      retryButton.disabled = !window.ObraStore.getAuth()?.access_token || !workbookLoaded;
+      retryButton.textContent = 'Reiniciar base';
+      retryButton.setAttribute('aria-disabled', retryButton.disabled ? 'true' : 'false');
+    }
+    toast(error.message || 'No se pudo reiniciar la base.', 'error');
+  }
+}
 function openDetail(id) {
   const tool = getTool(id);
   if (!tool) return;
@@ -1384,9 +1503,15 @@ function openDetail(id) {
     ${imageCards || '<div class="attachment-empty">Sin imágenes añadidas</div>'}
   </div>`;
   const historyHtml = history.length ? history.map(m => `<div class="history-row"><div class="history-date">${formatDate(m.date)}</div><div><strong>${escapeHtml(movementLabel(m.movement_type))}: ${escapeHtml(m.from_name || '—')} → ${escapeHtml(m.to_name || (m.movement_type==='baja'?'Baja':'—'))}</strong><p>${m.tracking_type==='cantidad'?`${formatNumber(m.quantity)} ${escapeHtml(m.unit)} · `:''}${m.responsible?`Responsable: ${escapeHtml(m.responsible)} · `:''}${m.due_date?`Devolución: ${formatDate(m.due_date)} · `:''}${escapeHtml(m.notes || '')}</p></div></div>`).join('') : '<div class="empty-alerts">No hay movimientos de esta ficha.</div>';
-  const controls = tool.tracking_type === 'individual'
-    ? `${tool.active ? `<button class="button button-secondary button-small" data-action="edit-tool" data-id="${tool.id}" type="button">Editar ficha</button><button class="button button-secondary button-small" data-action="assign-tool" data-id="${tool.id}" type="button">Trasladar</button>${tool.active ? `<button class="button button-danger button-small" data-action="deactivate-tool" data-id="${tool.id}" type="button">Dar de baja</button>` : ''}` : `<button class="button button-secondary button-small" data-action="reactivate-tool" data-id="${tool.id}" type="button">Reactivar</button>`}`
-    : `${tool.active ? `<button class="button button-secondary button-small" data-action="edit-tool" data-id="${tool.id}" type="button">Editar ficha</button><button class="button button-secondary button-small" data-action="quantity-move" data-id="${tool.id}" type="button">Mover stock</button>` : ''}`;
+  let controls = '';
+  if (tool.active) {
+    controls = tool.tracking_type === 'individual'
+      ? `<button class="button button-secondary button-small" data-action="edit-tool" data-id="${tool.id}" type="button">Editar ficha</button><button class="button button-secondary button-small" data-action="assign-tool" data-id="${tool.id}" type="button">Trasladar</button><button class="button button-danger button-small" data-action="deactivate-tool" data-id="${tool.id}" type="button">Dar de baja</button>`
+      : `<button class="button button-secondary button-small" data-action="edit-tool" data-id="${tool.id}" type="button">Editar ficha</button><button class="button button-secondary button-small" data-action="quantity-move" data-id="${tool.id}" type="button">Mover stock</button>`;
+  } else {
+    if (tool.tracking_type === 'individual') controls += `<button class="button button-secondary button-small" data-action="reactivate-tool" data-id="${tool.id}" type="button">Reactivar</button>`;
+    controls += `<button class="button button-danger button-small" data-action="delete-tool" data-id="${tool.id}" type="button">Eliminar definitivamente</button>`;
+  }
   const body = `<div class="detail-top"><div><h3 class="detail-title">${escapeHtml(tool.name)}</h3><p class="detail-subtitle">${escapeHtml(tool.code || 'Sin código individual')}${tool.category ? ` · ${escapeHtml(tool.category)}` : ''}</p></div><div>${tool.active ? '<span class="status-chip active">Activa</span>' : '<span class="status-chip inactive">Inactiva</span>'}</div></div>
     <div class="detail-grid">
       ${tool.tracking_type==='individual' ? `<div class="detail-field"><span>Ubicación actual</span><strong>${escapeHtml(currentText)}</strong></div><div class="detail-field"><span>Responsable</span><strong>${escapeHtml(tool.responsible || '—')}</strong></div><div class="detail-field"><span>Devolución prevista</span><strong>${formatDate(tool.due_date)}</strong></div><div class="detail-field"><span>Fecha de caducidad</span><strong>${formatDate(tool.expiry_date)}${tool.expiry_ignored ? ' · aviso silenciado' : ''}</strong></div>` : `<div class="detail-field"><span>Existencias totales</span><strong>${formatNumber(tool.total_stock)} ${escapeHtml(tool.unit)}</strong></div><div class="detail-field"><span>Stock mínimo</span><strong>${formatNumber(tool.minimum_stock)} ${escapeHtml(tool.unit)}</strong></div><div class="detail-field"><span>Tipo de control</span><strong>Por cantidades</strong></div>`}
@@ -1484,6 +1609,7 @@ function setOperationProgress(active, operation = '') {
     backup:'Creando una copia de seguridad en Dropbox…',
     attachment:'Guardando el adjunto en Dropbox…',
     save:'Guardando cambios en Dropbox…',
+    reset:'Reiniciando la base y limpiando adjuntos en Dropbox…',
     create_workbook:'Creando el libro en Dropbox…',
   };
   const label = labels[operation] || 'Guardando en Dropbox…';
@@ -1566,6 +1692,7 @@ async function handleAction(action, id) {
     case 'edit-client': openClientModal(id); break;
     case 'deactivate-client': clientAction(id, false); break;
     case 'reactivate-client': clientAction(id, true); break;
+    case 'delete-client': await deleteClientAction(id); break;
     case 'clear-location-client': selectLocationClient(''); break;
     case 'deactivate-location': locationAction(id, false); break;
     case 'reactivate-location': locationAction(id, true); break;
@@ -1576,6 +1703,7 @@ async function handleAction(action, id) {
     case 'quantity-move': openQuantityMoveModal(id || ''); break;
     case 'deactivate-tool': openDeactivateTool(id); break;
     case 'reactivate-tool': openReactivateTool(id); break;
+    case 'delete-tool': await deleteInactiveTool(id); break;
     case 'export-csv': exportInventoryCsv(); break;
     case 'export-movements': exportMovementsCsv(); break;
     case 'go-locations': showPage('locations'); break;
@@ -1606,6 +1734,7 @@ async function handleAction(action, id) {
       }
       break;
     case 'backup': openBackup(); break;
+    case 'reset-database': await resetDatabaseAction(); break;
     case 'refresh-app-cache': await refreshAppCacheAction(); break;
     case 'set-theme': {
       const theme = id === 'light' ? 'light' : 'dark';
@@ -1721,6 +1850,13 @@ $('#pageRoot').addEventListener('change', event => {
   if (event.target.id === 'inventoryStatus') { inventoryFilters.status = event.target.value; renderInventoryRows(); }
   if (event.target.id === 'locationStatusFilter') { locationFilters.status = event.target.value; renderLocationRows(); }
   if (event.target.id === 'clientStatusFilter') { clientFilters.status = event.target.value; renderClientRows(); }
+  if (event.target.id === 'resetDatabaseAck') {
+    const button = $('#resetDatabaseBtn');
+    if (button) {
+      button.disabled = !event.target.checked || !window.ObraStore.getAuth()?.access_token || !workbookLoaded;
+      button.setAttribute('aria-disabled', button.disabled ? 'true' : 'false');
+    }
+  }
 });
 $('#modalRoot').addEventListener('input', event => {
   if (event.target.id === 'locationClientSearch') {

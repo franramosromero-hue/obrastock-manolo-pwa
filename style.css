@@ -87,6 +87,7 @@ button{color:inherit}
 .button-quiet:hover{background:rgba(255,255,255,.04);color:#edf3f7}
 .button-danger{background:var(--red-wash);color:#ffaaaa;border-color:rgba(240,132,132,.23)}
 .button-danger:hover{background:rgba(240,132,132,.2)}
+.button:disabled{opacity:.48;cursor:not-allowed;transform:none;box-shadow:none}
 .button-small{min-height:30px;padding:6px 9px;border-radius:8px;font-size:10px}
 .button-link{border:0;background:none;color:var(--teal);font-weight:650;cursor:pointer;padding:5px 0}
 .button-link:hover{color:#9bf3df}

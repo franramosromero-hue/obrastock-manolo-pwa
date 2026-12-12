@@ -310,8 +310,197 @@
     }
     return all;
   }
+  function isDropboxNotFound(error) {
+    return error?.status === 409 && /not_found/i.test(String(error.dropboxSummary || error.message || ''));
+  }
+  function pathIsWithin(path, folder) {
+    const candidate = normalizeDropboxPath(path).toLocaleLowerCase('en-US');
+    const root = normalizeDropboxPath(folder).toLocaleLowerCase('en-US');
+    return root === '/' ? candidate.startsWith('/') : candidate === root || candidate.startsWith(`${root}/`);
+  }
+  function pathIsStrictlyWithin(path, folder) {
+    return pathIsWithin(path, folder) && normalizeDropboxPath(path).toLocaleLowerCase('en-US') !== normalizeDropboxPath(folder).toLocaleLowerCase('en-US');
+  }
+  function pathsOverlap(first, second) {
+    return pathIsWithin(first, second) || pathIsWithin(second, first);
+  }
+  async function listDropboxFolderFiles(folderPath) {
+    const root = normalizeDropboxPath(folderPath);
+    let metadata;
+    try { metadata = await getMetadata(root); }
+    catch (error) { if (isDropboxNotFound(error)) return []; throw error; }
+    if (metadata?.['.tag'] !== 'folder') throw new Error(`La ruta de adjuntos «${root}» no es una carpeta de Dropbox; no se ha reiniciado la base.`);
+    const folders = [root];
+    const visited = new Set();
+    const files = new Map();
+    while (folders.length) {
+      const current = folders.shift();
+      const currentKey = current.toLocaleLowerCase('en-US');
+      if (visited.has(currentKey)) continue;
+      visited.add(currentKey);
+      const entries = await listFolder(current);
+      for (const entry of entries) {
+        const rawPath = entry.path_display || entry.path_lower || '';
+        if (!rawPath) throw new Error(`Dropbox devolvió una entrada sin ruta al listar «${current}».`);
+        const entryPath = normalizeDropboxPath(rawPath);
+        if (!pathIsStrictlyWithin(entryPath, root)) throw new Error(`Dropbox devolvió una ruta fuera de la carpeta de adjuntos: «${entryPath}».`);
+        if (entry['.tag'] === 'folder') folders.push(entryPath);
+        else if (entry['.tag'] === 'file') files.set(entryPath.toLocaleLowerCase('en-US'), entryPath);
+      }
+    }
+    return [...files.values()];
+  }
   async function copyFile(fromPath, toPath) { return rpc('/files/copy_v2', { from_path: fromPath, to_path: toPath, autorename: false }); }
   async function deleteFile(path) { return rpc('/files/delete_v2', { path }); }
+  function protectedAttachmentPath(path) {
+    const normalized = normalizeDropboxPath(path);
+    const workbookPath = normalizeDropboxPath(prefs.workbookPath);
+    const backupPath = normalizeDropboxPath(prefs.backupPath);
+    return normalized.toLocaleLowerCase('en-US') === workbookPath.toLocaleLowerCase('en-US') || pathIsWithin(normalized, backupPath);
+  }
+  async function deleteDropboxFileSafely(path, expectedFolder = '', beforeDelete = null) {
+    const normalized = normalizeDropboxPath(path);
+    if (expectedFolder && !pathIsStrictlyWithin(normalized, expectedFolder)) throw new Error(`El archivo «${normalized}» no está dentro de la carpeta configurada.`);
+    if (protectedAttachmentPath(normalized)) throw new Error(`El archivo «${normalized}» está protegido porque coincide con el libro o está dentro de las copias de seguridad.`);
+    let metadata;
+    try { metadata = await getMetadata(normalized); }
+    catch (error) { if (isDropboxNotFound(error)) return 'missing'; throw error; }
+    if (metadata?.['.tag'] !== 'file') throw new Error(`No se borró «${normalized}» porque Dropbox indica que no es un archivo.`);
+    if (beforeDelete && !(await beforeDelete())) return 'skipped';
+    try { await deleteFile(normalized); return 'deleted'; }
+    catch (error) { if (isDropboxNotFound(error)) return 'missing'; throw error; }
+  }
+  async function emptyDropboxFolderFiles(folderPath, initialPaths = [], expectedWorkbookRev = '') {
+    const root = normalizeDropboxPath(folderPath);
+    const discovered = new Map();
+    const outcomes = new Map();
+    const scanErrors = [];
+    let revisionAborted = false;
+    let revisionError = '';
+    const addPath = value => {
+      try {
+        const path = normalizeDropboxPath(value);
+        if (!pathIsStrictlyWithin(path, root)) throw new Error(`El archivo «${path}» no está dentro de la carpeta configurada.`);
+        discovered.set(path.toLocaleLowerCase('en-US'), path);
+      } catch (error) {
+        scanErrors.push(error.message || String(error));
+      }
+    };
+    const checkRevision = async () => {
+      if (!expectedWorkbookRev || revisionAborted) return !revisionAborted;
+      let latest;
+      try { latest = await getMetadata(prefs.workbookPath); }
+      catch (error) {
+        revisionAborted = true;
+        revisionError = `No se pudo comprobar la revisión del libro antes de limpiar adjuntos: ${error.message || String(error)}`;
+        scanErrors.push(revisionError);
+        return false;
+      }
+      if (latest.rev === expectedWorkbookRev) return true;
+      revisionAborted = true;
+      revisionError = 'El libro volvió a cambiar en Dropbox después del reinicio; se detuvo la limpieza de archivos para proteger los cambios concurrentes.';
+      scanErrors.push(revisionError);
+      try { await loadWorkbook(); } catch (_) {}
+      return false;
+    };
+    for (const path of initialPaths) addPath(path);
+    for (let pass = 0; pass < 3; pass++) {
+      if (!(await checkRevision())) break;
+      let current = null;
+      try {
+        current = await listDropboxFolderFiles(root);
+        current.forEach(addPath);
+      } catch (error) {
+        scanErrors.push(error.message || String(error));
+      }
+      if (current && current.length === 0) {
+        for (const [key] of discovered) if (!outcomes.has(key)) outcomes.set(key, { status:'missing' });
+        break;
+      }
+      const currentKeys = new Set((current || []).map(path => normalizeDropboxPath(path).toLocaleLowerCase('en-US')));
+      if (currentKeys.size) {
+        for (const key of currentKeys) {
+          const outcome = outcomes.get(key);
+          if (outcome?.status === 'deleted') outcomes.delete(key);
+        }
+      }
+      const pending = [...discovered.entries()].filter(([key]) => !['deleted', 'missing'].includes(outcomes.get(key)?.status));
+      if (!pending.length && current && current.length) {
+        for (const path of current) {
+          const key = normalizeDropboxPath(path).toLocaleLowerCase('en-US');
+          if (outcomes.get(key)?.status === 'deleted') outcomes.delete(key);
+        }
+      }
+      for (const [key, path] of pending) {
+        try {
+          const status = await deleteDropboxFileSafely(path, root, checkRevision);
+          if (status === 'skipped') {
+            outcomes.set(key, { status:'failed', error:revisionError || 'Se detuvo la limpieza para proteger cambios concurrentes.' });
+            if (revisionAborted) break;
+          } else outcomes.set(key, { status });
+        } catch (error) { outcomes.set(key, { status:'failed', error:error.message || String(error) }); }
+        if (revisionAborted) break;
+      }
+      if (revisionAborted || (!pending.length && (!current || current.length === 0))) break;
+    }
+    let remaining = null;
+    try {
+      remaining = await listDropboxFolderFiles(root);
+      remaining.forEach(addPath);
+    } catch (error) { scanErrors.push(error.message || String(error)); }
+    if (!revisionAborted) await checkRevision();
+    const remainingKeys = new Set((remaining || []).map(path => normalizeDropboxPath(path).toLocaleLowerCase('en-US')));
+    const deleted = [], missing = [], failed = [];
+    for (const [key, path] of discovered) {
+      const outcome = outcomes.get(key);
+      if (remainingKeys.has(key)) failed.push({ path, error:outcome?.error || 'El archivo sigue dentro de la carpeta de adjuntos.' });
+      else if (outcome?.status === 'deleted') deleted.push(path);
+      else if (outcome?.status === 'missing' || !outcome) missing.push(path);
+      else failed.push({ path, error:outcome.error || 'No se pudo confirmar la eliminación.' });
+    }
+    for (const path of remaining || []) {
+      const key = normalizeDropboxPath(path).toLocaleLowerCase('en-US');
+      if (!discovered.has(key)) failed.push({ path, error:'El archivo sigue dentro de la carpeta de adjuntos.' });
+    }
+    return {
+      deleted, missing, failed, scan_errors:scanErrors,
+      remaining:remaining || [],
+      complete:scanErrors.length === 0 && failed.length === 0 && (!remaining || remaining.length === 0),
+    };
+  }
+  async function deleteLinkedAttachmentFiles(paths, remainingAttachments = []) {
+    const unique = new Map();
+    for (const value of paths || []) {
+      try {
+        const path = normalizeDropboxPath(value);
+        unique.set(path.toLocaleLowerCase('en-US'), path);
+      } catch (_) { unique.set(`invalid:${String(value)}`, String(value)); }
+    }
+    const isReferenced = path => {
+      let key;
+      try { key = normalizeDropboxPath(path).toLocaleLowerCase('en-US'); }
+      catch (_) { key = `invalid:${String(path)}`; }
+      const attachments = documentData?.attachments || remainingAttachments || [];
+      return attachments.some(item => {
+        try { return normalizeDropboxPath(item.dropbox_path).toLocaleLowerCase('en-US') === key; }
+        catch (_) { return `invalid:${String(item.dropbox_path)}` === key; }
+      });
+    };
+    const deleted = [], missing = [], still_referenced = [], failed = [];
+    for (const [key, path] of unique) {
+      try {
+        await syncIfChanged();
+        if (isReferenced(path)) { still_referenced.push(path); continue; }
+        const status = await deleteDropboxFileSafely(path, '', async () => {
+          await syncIfChanged();
+          return !isReferenced(path);
+        });
+        if (status === 'skipped') still_referenced.push(path);
+        else (status === 'deleted' ? deleted : missing).push(path);
+      } catch (error) { failed.push({ path, error:error.message || String(error) }); }
+    }
+    return { deleted, missing, still_referenced, failed };
+  }
   async function temporaryLink(path) {
     const result = await rpc('/files/get_temporary_link', { path });
     return result.link;
@@ -529,7 +718,7 @@
         expired_count: tools.filter(t => t.expired).length,
       },
       import_notes: notes,
-      server: { version: '0.4.15', database_file: workbookPath.split('/').pop() || 'Modelo_inventario.xlsx' },
+      server: { version: '0.4.17', database_file: workbookPath.split('/').pop() || 'Modelo_inventario.xlsx' },
     };
   }
 
@@ -703,6 +892,21 @@
       client.active = yes(data.active);
       return { result: { ok: true }, changed: true };
     }
+    if (action === 'delete_client') {
+      const client = ensureClient(doc, data.id);
+      if (yes(client.active)) throw new Error('Solo se pueden eliminar clientes inactivos. Desactiva primero la ficha.');
+      const clientId = Number(client.client_id);
+      let unlinkedLocations = 0;
+      for (const location of doc.locations || []) {
+        if (Number(location.client_id) !== clientId) continue;
+        location.client_id = null;
+        location.client_name = String(location.client_name || client.name || '');
+        location.client_tax_id = String(location.client_tax_id || client.tax_id || '');
+        unlinkedLocations++;
+      }
+      doc.clients = (doc.clients || []).filter(item => Number(item.client_id) !== clientId);
+      return { result:{ ok:true, deleted_client_id:clientId, unlinked_locations:unlinkedLocations }, changed:true };
+    }
     if (action === 'add_location') {
       const name = clean(data.name, 140), kind = clean(data.kind, 20);
       if (!name) throw new Error('Escribe el nombre de la localización.');
@@ -719,7 +923,10 @@
       if (!name) throw new Error('Escribe el nombre de la localización.');
       if (!['almacen', 'taller', 'obra', 'otro'].includes(kind)) throw new Error('Elige un tipo de localización válido.');
       if (doc.locations.some(l => Number(l.location_id) !== Number(loc.location_id) && sameName(l.name, name))) throw new Error('Ya existe una localización con ese nombre.');
-      const client = Object.hasOwn(data, 'client_id') ? clientSnapshot(doc, data.client_id) : {
+      const keepClientHistory = data.client_snapshot_action === 'keep' && !data.client_id;
+      const client = Object.hasOwn(data, 'client_id') ? (keepClientHistory
+        ? { client_id:null, client_name:loc.client_name || '', client_tax_id:loc.client_tax_id || '' }
+        : clientSnapshot(doc, data.client_id)) : {
         client_id: idValue(loc.client_id), client_name: loc.client_name || '', client_tax_id: loc.client_tax_id || '',
       };
       const mapsUrl = Object.hasOwn(data, 'maps_url') ? normalizeGoogleMapsUrl(data.maps_url) : String(loc.maps_url || '');
@@ -869,6 +1076,35 @@
       if (dest) addMovement(doc, tool.tool_id, 'alta', day, null, Number(dest.location_id), 1, clean(data.notes, 1000));
       return { result: { ok: true }, changed: true };
     }
+    if (action === 'delete_tool') {
+      const tool = ensureTool(doc, data.tool_id);
+      if (yes(tool.active)) throw new Error('Solo se pueden eliminar artículos inactivos. Da de baja la herramienta antes de eliminarla.');
+      const toolId = Number(tool.tool_id);
+      const removedMovements = doc.movements.filter(item => Number(item.tool_id) === toolId);
+      const removedAttachments = doc.attachments.filter(item => Number(item.tool_id) === toolId);
+      const attachmentPaths = [...new Set(removedAttachments.map(item => String(item.dropbox_path || '')).filter(Boolean))];
+      doc.tools = doc.tools.filter(item => Number(item.tool_id) !== toolId);
+      doc.movements = doc.movements.filter(item => Number(item.tool_id) !== toolId);
+      doc.attachments = doc.attachments.filter(item => Number(item.tool_id) !== toolId);
+      return { result:{ ok:true, deleted_tool_id:toolId, deleted_movements:removedMovements.length, deleted_attachments:removedAttachments.length, attachment_paths:attachmentPaths }, changed:true };
+    }
+    if (action === 'reset_database') {
+      const cleared = {
+        clients:(doc.clients || []).length,
+        locations:(doc.locations || []).length,
+        tools:(doc.tools || []).length,
+        movements:(doc.movements || []).length,
+        attachments:(doc.attachments || []).length,
+        import_notes:Array.isArray(safeJson(doc.control?.import_notes || '[]', [])) ? safeJson(doc.control?.import_notes || '[]', []).length : 0,
+      };
+      doc.clients = [];
+      doc.locations = [];
+      doc.tools = [];
+      doc.movements = [];
+      doc.attachments = [];
+      doc.control = { ...(doc.control || {}), import_notes:'[]' };
+      return { result:{ ok:true, cleared }, changed:true };
+    }
     throw new Error(`No se reconoce la operación «${clean(action, 60)}».`);
   }
   function formatNumber(value) { const s = Number(value || 0).toFixed(4).replace(/0+$/, '').replace(/\.$/, ''); return s || '0'; }
@@ -953,21 +1189,40 @@
       dispatchOperationProgress();
     };
   }
-  async function performBackup(manual = true) {
+  async function performBackup(manual = true, options = {}) {
     if (!documentData || !workbookBytes) await loadWorkbook();
-    const folderName = await backupDueName(manual);
-    const folderPath = normalizeDropboxPath(`${prefs.backupPath}/${folderName}`);
-    const completionPath = `${folderPath}/backup_complete.txt`;
+    const preserveExisting = options.preserveExisting === true;
+    let folderName = await backupDueName(manual);
+    let folderPath = normalizeDropboxPath(`${prefs.backupPath}/${folderName}`);
+    let completionPath = `${folderPath}/backup_complete.txt`;
+    const useUnusedBackupName = () => {
+      folderName = `${folderName}_reset_${randomString(5)}`;
+      folderPath = normalizeDropboxPath(`${prefs.backupPath}/${folderName}`);
+      completionPath = `${folderPath}/backup_complete.txt`;
+    };
     if (!manual && (prefs.backupPolicy === 'daily' || prefs.backupPolicy === 'weekly')) {
-      try { await getMetadata(completionPath); return { ok: true, folder: prefs.backupPath, name: folderName, skipped: true }; }
-      catch (error) {
-        if (!/No encuentro ese archivo|path\/not_found/i.test(error.message)) throw error;
+      let complete = false;
+      try { complete = (await getMetadata(completionPath))?.['.tag'] === 'file'; }
+      catch (error) { if (!isDropboxNotFound(error)) throw error; }
+      if (complete) return { ok:true, folder:prefs.backupPath, name:folderName, skipped:true };
+      if (!preserveExisting) {
         try { await deleteFile(folderPath); }
-        catch (removeError) { if (!/No encuentro ese archivo|path\/not_found/i.test(removeError.message)) throw removeError; }
+        catch (removeError) { if (!isDropboxNotFound(removeError)) throw removeError; }
+      } else {
+        let existing = null;
+        try { existing = await getMetadata(folderPath); }
+        catch (error) { if (!isDropboxNotFound(error)) throw error; }
+        if (existing) useUnusedBackupName();
       }
     }
     await ensureBackupFolder();
-    await createFolder(folderPath);
+    try { await createFolder(folderPath); }
+    catch (error) {
+      const conflict = error.status === 409 && /conflict/i.test(String(error.dropboxSummary || ''));
+      if (!preserveExisting || !conflict) throw error;
+      useUnusedBackupName();
+      await createFolder(folderPath);
+    }
     const workbookName = (prefs.workbookPath.split('/').pop() || 'Modelo_inventario.xlsx');
     await uploadFile(`${folderPath}/${workbookName}`, workbookBytes, 'add');
     const attachmentsFolder = `${folderPath}/Adjuntos`;
@@ -983,13 +1238,13 @@
     }
     const marker = new TextEncoder().encode(`ObraStock backup complete\n${new Date().toISOString()}\n`);
     await uploadFile(completionPath, marker, 'add');
-    await keepBackupRetention();
-    return { ok: true, folder: prefs.backupPath, name: folderName };
+    if (!preserveExisting) await keepBackupRetention();
+    return { ok:true, folder:prefs.backupPath, name:folderName };
   }
-  function createBackup(manual = true) {
+  function createBackup(manual = true, options = {}) {
     const operation = backupQueue.catch(() => {}).then(async () => {
       const endProgress = beginOperationProgress('backup', manual);
-      try { return await performBackup(manual); }
+      try { return await performBackup(manual, options); }
       finally { endProgress(); }
     });
     backupQueue = operation.catch(() => {});
@@ -1018,7 +1273,7 @@
         throw workbookRevisionConflict(false, true);
       }
       if (!options.skipBackup && (prefs.backupPolicy === 'before_each' || prefs.backupPolicy === 'daily' || prefs.backupPolicy === 'weekly')) {
-        await createBackup(false);
+        await createBackup(false, { preserveExisting:options.preserveExistingBackups === true });
         backupCompleted = true;
       }
       nextDoc.control.ultima_modificacion_utc = isoNow();
@@ -1054,6 +1309,16 @@
     if (!base || !latest) return true;
     return UPDATE_TOOL_FIELDS.some(field => JSON.stringify(base[field] ?? null) !== JSON.stringify(latest[field] ?? null));
   }
+  function validateResetAttachmentsFolder() {
+    const root = normalizeDropboxPath(prefs.attachmentsPath);
+    const workbookPath = normalizeDropboxPath(prefs.workbookPath);
+    const backupPath = normalizeDropboxPath(prefs.backupPath);
+    if (root === '/') throw new Error('No se puede reiniciar la base mientras la carpeta de adjuntos sea la raíz de Dropbox (/). Cambia esa ruta en Configuración para evitar borrar otros archivos.');
+    if (pathsOverlap(root, workbookPath) || pathsOverlap(root, backupPath)) {
+      throw new Error(`La carpeta de adjuntos «${root}» coincide con el libro o se solapa con la carpeta de copias «${backupPath}». No se ha cambiado ningún dato; corrige las rutas en Configuración antes de reiniciar.`);
+    }
+    return root;
+  }
   async function runAction(action, data = {}) {
     if (action === 'backup') {
       const endBackupProgress = beginOperationProgress('backup', true);
@@ -1063,9 +1328,20 @@
       } finally { endBackupProgress(); }
     }
     const isReadOnly = action === 'query_location' || action === 'state';
-    const endActionProgress = isReadOnly ? null : beginOperationProgress('save');
+    const progressOperation = action === 'reset_database' ? 'reset' : 'save';
+    const endActionProgress = isReadOnly ? null : beginOperationProgress(progressOperation);
     try {
       await syncIfChanged();
+      if (action === 'reset_database') {
+        const folder = validateResetAttachmentsFolder();
+        const existingFiles = await listDropboxFolderFiles(folder);
+        const working = JSON.parse(JSON.stringify(documentData));
+        const result = mutateDoc(working, action, data);
+        if (result.changed) await saveDocument(working, { preserveExistingBackups:true });
+        const resetRevision = workbookRev;
+        const fileCleanup = await emptyDropboxFolderFiles(folder, existingFiles, resetRevision);
+        return { ...result.result, file_cleanup:fileCleanup };
+      }
       const baseDocument = documentData;
       const working = JSON.parse(JSON.stringify(baseDocument));
       const result = mutateDoc(working, action, data);
@@ -1085,6 +1361,9 @@
           await saveDocument(retryDocument, { skipBackup:error.backupCompleted === true });
         }
         if (removePath) { try { await deleteFile(removePath); } catch (_) {} }
+        if (action === 'delete_tool') {
+          result.result.file_cleanup = await deleteLinkedAttachmentFiles(result.result.attachment_paths, documentData.attachments);
+        }
       }
       return result.result;
     } finally { if (endActionProgress) endActionProgress(); }
