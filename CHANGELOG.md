@@ -1,6 +1,11 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # Registro de cambios de ObraStock PWA
 
+## 0.4.15 · 9 de diciembre de 2026
+
+- Añadido en **Configuración** el botón **Limpiar caché de ObraStock y recargar**. Comprueba la conexión y si hay una actualización, reconstruye únicamente la caché propia de la PWA y vuelve a cargarla. No borra la caché general del navegador, datos o adjuntos de Dropbox ni preferencias locales; requiere Internet.
+- El service worker limpia solo cachés con el prefijo de ObraStock, sin eliminar cachés de otros sitios alojados en el mismo origen.
+
 ## 0.4.14 · 9 de diciembre de 2026
 
 - Eliminado de **Resumen** e **Inventario** el aviso amarillo «Antes de empezar: algunos datos de origen necesitan revisión». Solo se retira su presentación en esas pantallas; las notas de importación se conservan en el XLSX.

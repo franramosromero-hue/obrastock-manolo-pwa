@@ -4,11 +4,11 @@
 
 Este paquete es una web estática: no requiere servidor de aplicación, Python ni base de datos. Se puede guardar en un repositorio **público** (por ejemplo, GitHub) y activar GitHub Pages. Publica el contenido de esta carpeta como sitio; conserva las rutas relativas, `vendor/`, iconos, `manifest.webmanifest` y `sw.js`.
 
-### Actualizar una instalación publicada a 0.4.14
+### Actualizar una instalación publicada a 0.4.15
 
 Si GitHub Pages y Dropbox ya están configurados, no vuelvas a configurar OAuth ni cambies la App Key. Reemplaza en el repositorio los archivos actualizados del paquete (`index.html`, `app.js`, `storage.js`, `style.css`, `settings.css`, `sw.js`, `README.md`, `LEEME.md`, `PUBLICAR.md`, `CHANGELOG.md` y las pruebas de `tests/`) conservando sus rutas, y confirma los cambios en la rama/carpeta que publica Pages. Después de que termine el despliegue, recarga la PWA; si aún muestra la versión anterior, ciérrala y vuelve a abrirla para que el nuevo service worker cambie la caché.
 
-La versión 0.4.14 oculta en Resumen e Inventario el aviso amarillo de revisión de datos de origen, pero conserva esas notas dentro del XLSX. No cambia el esquema 1.2 ni requiere migrar el libro de Dropbox. También mantiene la eliminación confirmada de localizaciones inactivas y sus movimientos vinculados. Haz una copia de seguridad antes de borrar una localización si necesitas conservar su historial; no edites el XLSX a la vez desde Numbers/Excel y ObraStock.
+La versión 0.4.15 añade en Configuración un botón que comprueba la versión publicada, reconstruye la caché propia de ObraStock y recarga la aplicación. Requiere Internet; no borra la caché general del navegador, datos de Dropbox ni preferencias locales. El service worker solo elimina cachés propias de ObraStock. Esta versión no cambia el esquema XLSX 1.2 ni requiere migrar el libro. Mantiene el aviso amarillo oculto en Resumen e Inventario (sin borrar las notas del XLSX) y la eliminación confirmada de localizaciones inactivas con sus movimientos vinculados. Haz una copia de seguridad antes de borrar una localización si necesitas conservar su historial; no edites el XLSX a la vez desde Numbers/Excel y ObraStock.
 
 **Licencia del proyecto:** el código de ObraStock se ofrece bajo `AGPL-3.0-or-later`. El paquete incluye el texto oficial en `LICENSE`, el aviso en `COPYRIGHT` y una página `source.html` enlazada desde la interfaz. La licencia de SheetJS que está en `vendor/` sigue siendo Apache 2.0 y conserva su aviso independiente. La AGPL cubre el software, no el inventario privado, los adjuntos ni los tokens de Dropbox.
 
@@ -52,6 +52,7 @@ node tests/test_storage.cjs
 node tests/test_dropbox_store.cjs
 node tests/test_service_worker.cjs
 node tests/test_import_notice.cjs
+node tests/test_cache_refresh.cjs
 ```
 
 Las pruebas de `tests/` usan datos sintéticos y un Dropbox simulado. No demuestran que tu App Key, URI de retorno, permisos o conexión real estén configurados correctamente. Haz la primera prueba de cambio con una copia de seguridad manual habilitada y comprueba después el libro y la carpeta de copias en Dropbox.

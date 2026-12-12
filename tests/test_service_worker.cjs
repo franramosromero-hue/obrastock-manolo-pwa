@@ -11,13 +11,15 @@ const vm = require('node:vm');
   const cache = {
     async put(_request, response) { cacheContent = await response.text(); },
   };
+  const deletedCaches = [];
   const caches = {
     open() {
       cacheOpenRequested = true;
       return new Promise(resolve => { releaseCacheOpen = () => resolve(cache); });
     },
     async match() { return null; },
-    async keys() { return []; },
+    async keys() { return ['obrastock-pwa-v0.4.14', 'otra-aplicacion-cache']; },
+    async delete(name) { deletedCaches.push(name); return true; },
   };
   const self = {
     location:{ href:'https://example.test/obrastock/sw.js', origin:'https://example.test' },
@@ -34,6 +36,11 @@ const vm = require('node:vm');
     fetch:async () => networkResponse,
   };
   vm.runInNewContext(fs.readFileSync(require.resolve('../sw.js'),'utf8'), sandbox, { filename:'sw.js' });
+
+  let activationPromise;
+  listeners.get('activate')({ waitUntil(promise) { activationPromise = Promise.resolve(promise); } });
+  await activationPromise;
+  assert.deepEqual(deletedCaches, ['obrastock-pwa-v0.4.14'], 'La activación solo debe borrar cachés antiguas propias de ObraStock, no las de otros sitios.');
 
   let responsePromise;
   let cacheLifetimePromise;

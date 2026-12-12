@@ -330,6 +330,12 @@ function renderSettings() {
         <div class="settings-actions">${connectButtons}${createButton}<button class="button button-quiet" data-action="backup" type="button">Crear copia ahora</button></div>
       </section>
 
+      <section class="panel settings-card settings-card-wide">
+        <div class="settings-card-heading"><div class="settings-card-icon">↻</div><div><h2>Caché de la aplicación</h2><p>Úsalo si ObraStock sigue mostrando una versión antigua.</p></div></div>
+        <div class="inline-info" style="margin-bottom:12px"><span class="info-badge">i</span><span>El botón renueva solo la caché de ObraStock y recarga la aplicación; no puede borrar la caché general del navegador ni la de otros sitios. Necesita Internet. No borra el libro ni los adjuntos de Dropbox, la App Key, la autorización ni los ajustes de este dispositivo.</span></div>
+        <div class="settings-actions"><button class="button button-secondary" data-action="refresh-app-cache" type="button">Limpiar caché de ObraStock y recargar</button></div>
+      </section>
+
       <section class="panel settings-card">
         <div class="settings-card-heading"><div class="settings-card-icon">◐</div><div><h2>Aspecto</h2><p>Se guarda solo en este navegador/dispositivo.</p></div></div>
         <div class="theme-choices">${themeButton('dark')}${themeButton('light')}</div>
@@ -353,6 +359,80 @@ function renderSettings() {
         <div class="settings-actions"><a class="button button-secondary" href="./source.html">Ver código fuente y licencia</a></div>
       </section>
     </div>`;
+}
+function waitForServiceWorkerActivation(worker) {
+  if (!worker || worker.state === 'activated') return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = error => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      worker.removeEventListener('statechange', onStateChange);
+      error ? reject(error) : resolve();
+    };
+    const onStateChange = () => {
+      if (worker.state === 'activated') finish();
+      else if (worker.state === 'redundant') finish(new Error('El navegador no pudo activar la actualización de ObraStock.'));
+    };
+    const timer = window.setTimeout(() => finish(new Error('La actualización de ObraStock tarda demasiado. Vuelve a intentarlo con una conexión estable.')), 30000);
+    worker.addEventListener('statechange', onStateChange);
+    onStateChange();
+  });
+}
+function requestAppCacheRefresh(worker) {
+  return new Promise((resolve, reject) => {
+    if (typeof MessageChannel === 'undefined') { reject(new Error('Este navegador no permite comunicarse con el service worker.')); return; }
+    const channel = new MessageChannel();
+    const timer = window.setTimeout(() => {
+      channel.port1.close();
+      reject(new Error('El service worker no respondió a tiempo.'));
+    }, 30000);
+    channel.port1.onmessage = event => {
+      window.clearTimeout(timer);
+      channel.port1.close();
+      resolve(event.data || { ok:false, error:'Respuesta vacía del service worker.' });
+    };
+    channel.port1.onmessageerror = () => {
+      window.clearTimeout(timer);
+      channel.port1.close();
+      reject(new Error('No se pudo leer la respuesta del service worker.'));
+    };
+    try { worker.postMessage({ type:'OBRASTOCK_REFRESH_CACHE' }, [channel.port2]); }
+    catch (error) {
+      window.clearTimeout(timer);
+      channel.port1.close();
+      reject(error);
+    }
+  });
+}
+async function refreshAppCacheAction() {
+  if (!navigator.onLine) { toast('Conéctate a Internet antes de renovar la caché de ObraStock.', 'error'); return; }
+  if (!('serviceWorker' in navigator) || !('caches' in window)) {
+    toast('Este navegador no permite administrar la caché de la aplicación.', 'error');
+    return;
+  }
+  const warning = 'ObraStock comprobará si hay una versión nueva, reconstruirá únicamente su propia caché y se recargará. Necesita una conexión estable a Internet. No se borrará la caché general del navegador, el XLSX, los adjuntos ni otros datos de Dropbox, ni la App Key, la autorización o los ajustes locales. ¿Continuar?';
+  if (!window.confirm(warning)) return;
+  toast('Comprobando la conexión y renovando la caché de ObraStock…');
+  try {
+    const probeUrl = new URL('./sw.js', window.location.href);
+    probeUrl.searchParams.set('cache_probe', String(Date.now()));
+    const probe = await fetch(probeUrl.href, { cache:'no-store', credentials:'same-origin' });
+    if (!probe.ok) throw new Error('No se pudo comprobar el sitio publicado. Revisa tu conexión e inténtalo de nuevo.');
+    let registration = await navigator.serviceWorker.getRegistration();
+    if (!registration) registration = await navigator.serviceWorker.register('./sw.js');
+    await registration.update();
+    await waitForServiceWorkerActivation(registration.installing);
+    const worker = registration.active || navigator.serviceWorker.controller;
+    if (!worker) throw new Error('No hay un service worker activo para renovar la caché.');
+    const result = await requestAppCacheRefresh(worker);
+    if (!result?.ok) throw new Error(result?.error || 'No se pudo reconstruir la caché de ObraStock.');
+    toast('Caché de ObraStock renovada. Recargando la aplicación…');
+    window.setTimeout(() => window.location.reload(), 700);
+  } catch (error) {
+    toast(`No se pudo renovar la caché de ObraStock. No se han modificado los datos de Dropbox. ${error.message || ''}`, 'error');
+  }
 }
 function bytesToBase64Url(bytes) {
   let binary = '';
@@ -1526,6 +1606,7 @@ async function handleAction(action, id) {
       }
       break;
     case 'backup': openBackup(); break;
+    case 'refresh-app-cache': await refreshAppCacheAction(); break;
     case 'set-theme': {
       const theme = id === 'light' ? 'light' : 'dark';
       window.ObraStore.savePrefs({ theme }); applyTheme(theme); renderPage();

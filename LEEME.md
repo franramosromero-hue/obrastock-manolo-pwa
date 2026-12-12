@@ -1,4 +1,4 @@
-# ObraStock PWA 0.4.14 · guía rápida
+# ObraStock PWA 0.4.15 · guía rápida
 
 ## Qué cambia
 
@@ -10,6 +10,7 @@ Esta versión es una **aplicación web instalable e independiente en cada dispos
 - En los formularios de creación y edición de localizaciones puedes buscar un cliente en la tabla y vincularlo; usa doble clic en ordenador o un toque en móvil/tablet. La ficha muestra el nombre y CIF/NIF. La asociación puede cambiarse o quitarse después.
 - **Localizaciones** usa una tabla buscable, ordenada por tipo (Almacén, Taller, Obras y otros). Al hacer doble clic en ordenador o tocar una fila en móvil/tablet, se abre una vista a pantalla completa con el contenido actual sincronizado, sin historial. Desde la tabla puedes editar, desactivar o reactivar; también eliminar una localización inactiva tras confirmar que se borrarán sus movimientos vinculados.
 - En la versión 0.4.14 ya no se muestra el aviso amarillo de revisión de datos de origen en Resumen e Inventario. Las notas de importación se conservan en el libro; solo se oculta el aviso.
+- En Configuración, **Limpiar caché de ObraStock y recargar** fuerza una comprobación del service worker y renueva solo la caché propia de la PWA. Requiere Internet; no borra la caché general del navegador, el libro, los adjuntos ni los ajustes locales.
 - En el formulario de localización puedes pegar un enlace HTTPS de Google Maps. En la tabla aparece **Ver en Google Maps**, que abre otra pestaña; al editar, el botón **Copiar** copia la dirección para compartirla.
 - El libro utiliza las hojas `Control`, `Clientes`, `Localizaciones`, `Herramientas`, `Movimientos` y `Adjuntos`. La columna opcional `maps_url` lleva el esquema a 1.2; los libros antiguos siguen funcionando y se amplían al guardar por primera vez.
 - El programa y sus archivos estáticos no contienen el inventario. El código puede estar en un repositorio público; los datos y las autorizaciones permanecen en Dropbox y en cada navegador.
