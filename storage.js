@@ -529,7 +529,7 @@
         expired_count: tools.filter(t => t.expired).length,
       },
       import_notes: notes,
-      server: { version: '0.4.12', database_file: workbookPath.split('/').pop() || 'Modelo_inventario.xlsx' },
+      server: { version: '0.4.13', database_file: workbookPath.split('/').pop() || 'Modelo_inventario.xlsx' },
     };
   }
 
@@ -725,6 +725,15 @@
       const mapsUrl = Object.hasOwn(data, 'maps_url') ? normalizeGoogleMapsUrl(data.maps_url) : String(loc.maps_url || '');
       Object.assign(loc, { name, kind, notes: clean(data.notes, 1000), maps_url: mapsUrl, ...client });
       return { result: { ok: true }, changed: true };
+    }
+    if (action === 'delete_location') {
+      const loc = ensureLocation(doc, data.id);
+      if (yes(loc.active)) throw new Error('Desactiva primero la localización antes de eliminarla.');
+      const locationId = Number(loc.location_id);
+      const removedMovements = doc.movements.filter(m => idValue(m.from_location_id) === locationId || idValue(m.to_location_id) === locationId);
+      doc.movements = doc.movements.filter(m => idValue(m.from_location_id) !== locationId && idValue(m.to_location_id) !== locationId);
+      doc.locations = doc.locations.filter(row => Number(row.location_id) !== locationId);
+      return { result: { ok: true, deleted_movements: removedMovements.length }, changed: true };
     }
     if (action === 'set_location_active') {
       const loc = ensureLocation(doc, data.id), active = yes(data.active);

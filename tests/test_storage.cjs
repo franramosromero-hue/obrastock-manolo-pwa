@@ -165,5 +165,28 @@ assert.equal(clientsRoundtrip.clients.find(c => c.client_id === clientA).tax_id,
 assert.equal(clientsRoundtrip.locations.find(l => l.location_id === linkedLocationId).client_id, clientA);
 assert.equal(clientsRoundtrip.locations.find(l => l.location_id === linkedLocationId).client_name, 'Construcciones del Sur SL');
 assert.ok(XLSX.read(serializeWorkbook(doc), { type:'array' }).SheetNames.includes('Clientes'));
+
+// Eliminar solo localizaciones inactivas y borrar sus movimientos vinculados.
+doc = freshDoc();
+const disposableLocation = mutateDoc(doc, 'add_location', { name:'Localización no deseada', kind:'otro' }).result.id;
+let activeLocationDeleteBlocked = false;
+try { mutateDoc(doc, 'delete_location', { id:disposableLocation }); }
+catch (e) { activeLocationDeleteBlocked = /Desactiva primero/.test(e.message); }
+assert.ok(activeLocationDeleteBlocked, 'No debe eliminar una localización activa.');
+mutateDoc(doc, 'add_tool', { tracking_type:'individual', code:'DELETE-001', name:'Máquina de prueba', initial_location_id:disposableLocation, initial_date:'2026-12-09' });
+mutateDoc(doc, 'move_tool', { tool_id:3, to_location_id:1, date:'2026-12-10' });
+mutateDoc(doc, 'set_location_active', { id:disposableLocation, active:false });
+const linkedMovementCount = doc.movements.filter(m => Number(m.from_location_id) === disposableLocation || Number(m.to_location_id) === disposableLocation).length;
+assert.equal(linkedMovementCount, 2);
+const deletion = mutateDoc(doc, 'delete_location', { id:disposableLocation });
+assert.equal(deletion.result.deleted_movements, linkedMovementCount);
+assert.equal(doc.locations.some(l => l.location_id === disposableLocation), false);
+assert.equal(doc.movements.some(m => Number(m.from_location_id) === disposableLocation || Number(m.to_location_id) === disposableLocation), false);
+assert.equal(getState(doc, '/Modelo_inventario.xlsx').tools.find(t => t.code === 'DELETE-001').current_location_id, null, 'Al borrar su historial vinculado, la ficha deja de mostrar una ubicación derivada de esos movimientos.');
+const deletionRoundtrip = parseWorkbook(serializeWorkbook(doc));
+assert.equal(deletionRoundtrip.locations.length, 2);
+assert.equal(deletionRoundtrip.movements.length, 2);
+assert.equal(deletionRoundtrip.movements.some(m => Number(m.from_location_id) === disposableLocation || Number(m.to_location_id) === disposableLocation), false, 'El XLSX guardado no debe conservar movimientos vinculados a la localización eliminada.');
+assert.equal(getState(deletionRoundtrip, '/Modelo_inventario.xlsx').tools.find(t => t.code === 'DELETE-001').current_location_id, null, 'Tras guardar y volver a leer el XLSX no debe quedar una ubicación derivada de los movimientos eliminados.');
 console.log('PASS: XLSX compatible, clientes (altas, ediciones, CIF/NIF único, desactivación/reactivación), asociación con localizaciones y sincronización de fichas.');
 console.log(`PASS: ${roundtrip.locations.length} ubicaciones, ${roundtrip.tools.length} fichas y ${roundtrip.movements.length} movimientos conservados en la ronda de ida y vuelta.`);

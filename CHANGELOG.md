@@ -1,6 +1,11 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # Registro de cambios de ObraStock PWA
 
+## 0.4.13 · 9 de diciembre de 2026
+
+- Las localizaciones inactivas incluyen la acción **Eliminar** además de Editar y Reactivar. Antes de borrar, ObraStock advierte que también se eliminarán todos los movimientos cuyo origen o destino sea esa localización y que esto puede alterar el historial o las ubicaciones calculadas.
+- La operación está protegida en almacenamiento: no permite eliminar una localización activa y devuelve el número de movimientos asociados eliminados.
+
 ## 0.4.12 · 9 de diciembre de 2026
 
 - La página Localizaciones sustituye las tarjetas por una tabla con búsqueda y filtro de estado; ordena primero Almacén, después Taller y luego Obras y otros lugares.

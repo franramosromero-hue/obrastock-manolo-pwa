@@ -727,7 +727,7 @@ function renderLocations() {
       </div>
       <div class="table-wrap"><table class="locations-table"><thead><tr><th>Localización</th><th>Tipo</th><th>Cliente</th><th>Contenido actual</th><th>Estado</th><th>Acciones</th></tr></thead><tbody id="locationRows"></tbody></table></div>
     </section>
-    <p class="muted location-list-help">Orden: Almacén, Taller, Obras y otros. Doble clic sobre una fila para ver el contenido actual; en móvil o tablet, toca una vez. El enlace de Google Maps abre en una pestaña nueva. Editar y desactivar están en Acciones.</p>`;
+    <p class="muted location-list-help">Orden: Almacén, Taller, Obras y otros. Doble clic sobre una fila para ver el contenido actual; en móvil o tablet, toca una vez. El enlace de Google Maps abre en una pestaña nueva. En Acciones puedes editar, activar o desactivar; las inactivas también se pueden eliminar.</p>`;
 }
 function renderLocationRows() {
   const tbody = $('#locationRows');
@@ -754,7 +754,7 @@ function renderLocationRows() {
     const mapLink = locationMapLinkMarkup(loc);
     const actions = `<button class="row-link" data-action="edit-location" data-id="${loc.id}" type="button">Editar</button>${loc.active
       ? `<button class="row-link danger" data-action="deactivate-location" data-id="${loc.id}" type="button">Desactivar</button>`
-      : `<button class="row-link" data-action="reactivate-location" data-id="${loc.id}" type="button">Reactivar</button>`}`;
+      : `<button class="row-link" data-action="reactivate-location" data-id="${loc.id}" type="button">Reactivar</button><button class="row-link danger" data-action="delete-location" data-id="${loc.id}" type="button" aria-label="Eliminar definitivamente ${escapeHtml(loc.name)}">Eliminar</button>`}`;
     return `<tr class="location-table-row" data-location-open data-location-id="${loc.id}" tabindex="0" role="button" title="Doble clic para consultar el contenido actual" aria-label="Ver contenido actual de ${escapeHtml(loc.name)}">
       <td><div class="cell-primary">${escapeHtml(loc.name)}</div>${loc.notes ? `<div class="cell-secondary">${escapeHtml(loc.notes)}</div>` : ''}${mapLink}</td>
       <td><span class="kind-chip ${loc.kind === 'obra' ? 'individual' : ''}">${escapeHtml(kindLabel(loc.kind))}</span></td>
@@ -1345,6 +1345,21 @@ function locationAction(id, active) {
     await loadState(); toast(active ? 'Localización reactivada.' : 'Localización desactivada.');
   }).catch(error => toast(error.message, 'error'));
 }
+async function deleteLocationAction(id) {
+  const location = getLocation(id);
+  if (!location) return;
+  if (location.active) { toast('Desactiva la localización antes de eliminarla.', 'error'); return; }
+  const warning = `¿Eliminar definitivamente “${location.name}”?\n\nSe eliminarán la localización y todos los movimientos cuyo origen o destino sea esta localización. Esto puede cambiar la ubicación o el stock calculado de algunas fichas.\n\nLa eliminación no se puede deshacer desde ObraStock. ¿Continuar?`;
+  if (!window.confirm(warning)) return;
+  try {
+    const result = await postAction('delete_location', { id:location.id });
+    await loadState();
+    const deletedMovements = Number(result?.deleted_movements || 0);
+    toast(deletedMovements
+      ? `Localización eliminada; también se eliminaron ${deletedMovements} movimientos vinculados.`
+      : 'Localización eliminada.');
+  } catch (error) { toast(error.message, 'error'); }
+}
 
 function renderToolQueryResults(term) {
   const root = $('#toolQueryResult');
@@ -1481,6 +1496,7 @@ async function handleAction(action, id) {
     case 'clear-location-client': selectLocationClient(''); break;
     case 'deactivate-location': locationAction(id, false); break;
     case 'reactivate-location': locationAction(id, true); break;
+    case 'delete-location': await deleteLocationAction(id); break;
     case 'edit-tool': openEditTool(id); break;
     case 'show-tool': openDetail(id); break;
     case 'assign-tool': openAssignmentModal(id || ''); break;
