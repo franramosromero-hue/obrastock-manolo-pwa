@@ -1,6 +1,12 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # Registro de cambios de ObraStock PWA
 
+## 0.4.20 · 9 de diciembre de 2026
+
+- Separado el informe en dos pantallas modales: primero se eligen los filtros; después se abre un modal independiente a pantalla completa con la vista previa final.
+- Desde la vista previa se puede **Imprimir / Guardar PDF** o volver a los filtros conservados. Cerrar el modal limpia el documento temporal de impresión.
+- La revisión mantiene el informe de solo lectura, el esquema XLSX 1.2 y la actualización de PWA incorporada en 0.4.19; no modifica Dropbox ni los datos.
+
 ## 0.4.19 · 9 de diciembre de 2026
 
 - Corregida la transición de actualización de la PWA instalada: comprueba el service worker al arrancar, salta la caché HTTP para el propio script y recarga la interfaz una vez que el nuevo controlador toma el control (sin interrumpir la carga inicial).

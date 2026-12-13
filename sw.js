@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 const CACHE_PREFIX = 'obrastock-pwa-';
-const APP_VERSION = '0.4.19';
+const APP_VERSION = '0.4.20';
 const CACHE_NAME = `${CACHE_PREFIX}v${APP_VERSION}`;
 const APP_ROOT = new URL('./', self.location.href);
 const APP_FILES = [

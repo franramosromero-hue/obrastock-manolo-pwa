@@ -1,4 +1,4 @@
-# ObraStock PWA 0.4.19 · guía rápida
+# ObraStock PWA 0.4.20 · guía rápida
 
 ## Qué cambia
 
@@ -7,7 +7,7 @@ Esta versión es una **aplicación web instalable e independiente en cada dispos
 - Libro activo preparado en Dropbox: `/Apps/ObraStockManolo/Modelo_inventario.xlsx`.
 - Se han importado **4 localizaciones, 20 fichas y 24 movimientos** desde una copia de la base SQLite anterior. El archivo SQLite original no se modificó.
 - La página **Clientes** permite buscar, crear y editar clientes, además de desactivar y reactivar sus fichas. También puedes **Eliminar** una ficha inactiva: primero hay que desactivarla. La eliminación no borra obras/localizaciones ni movimientos; quita la asociación y conserva el nombre y CIF/NIF como datos históricos. Al editar una localización, puedes quitar ese histórico expresamente o vincular otro cliente.
-- En **Inventario**, **Generar informe** abre filtros independientes de texto, localización, tipo de control y estado (por defecto, activos). Prepara una vista previa sincronizada del inventario actual y permite imprimirla o guardarla como PDF desde el navegador. La impresión formal incluye fecha de emisión, filtros, resumen, numeración de página y espacios de firma; los artículos por cantidad muestran el desglose por localización y el total dentro del filtro elegido. Se usa A4 horizontal y la operación no modifica el libro ni su esquema.
+- En **Inventario**, **Generar informe** abre primero un modal con filtros independientes de texto, localización, tipo de control y estado (por defecto, activos). Al generar, se abre un segundo modal independiente a pantalla completa con la vista previa sincronizada. Desde ahí puedes revisar el informe, **Imprimir / Guardar PDF** o volver a los filtros conservados. La impresión formal incluye fecha de emisión, filtros, resumen, numeración de página y espacios de firma; los artículos por cantidad muestran el desglose por localización y el total dentro del filtro elegido. Se usa A4 horizontal y la operación no modifica el libro ni su esquema.
 - En los formularios de creación y edición de localizaciones puedes buscar un cliente en la tabla y vincularlo; usa doble clic en ordenador o un toque en móvil/tablet. La ficha muestra el nombre y CIF/NIF. La asociación puede cambiarse o quitarse después.
 - **Localizaciones** usa una tabla buscable, ordenada por tipo (Almacén, Taller, Obras y otros). Al hacer doble clic en ordenador o tocar una fila en móvil/tablet, se abre una vista a pantalla completa con el contenido actual sincronizado, sin historial. Desde la tabla puedes editar, desactivar o reactivar; también eliminar una localización inactiva tras confirmar que se borrarán sus movimientos vinculados.
 - En la versión 0.4.14 ya no se muestra el aviso amarillo de revisión de datos de origen en Resumen e Inventario. Las notas de importación se conservan en el libro; solo se oculta el aviso.

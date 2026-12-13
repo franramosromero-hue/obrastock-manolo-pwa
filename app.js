@@ -967,6 +967,7 @@ function openModal({ title, description = '', body = '', submitText = 'Guardar',
   }
 }
 function closeModal() {
+  if ($('#inventoryReportPreviewScreen')) $('#inventoryReportPrintRoot').innerHTML = '';
   $('#modalRoot').innerHTML = '';
   document.body.classList.remove('modal-root-open');
   modalCanClose = true;
@@ -1755,68 +1756,71 @@ function renderInventoryReportDocument(filters, model) {
     <div class="inventory-report-footnote">ObraStock · Informe de situación actual del inventario</div>
   </article>`;
 }
-function openInventoryReportModal() {
-  const locations = sortLocationsForDisplay(state.locations || []);
-  const locationOptionsMarkup = locations.map(location => `<option value="${location.id}">${escapeHtml(location.name)}${location.active ? '' : ' · Inactiva'}</option>`).join('');
-  const body = `<div class="inventory-report-setup">
-    <div class="callout inventory-report-callout"><strong>Informe imprimible</strong><span>Se generará una vista previa del inventario actual con filtros propios de este informe. No modifica el libro ni utiliza los filtros de la pantalla de Inventario.</span></div>
-    <div id="inventoryReportFilters" class="form-grid inventory-report-filters">
-      <div class="form-field full"><label for="inventoryReportQuery">Buscar por código, nombre, categoría, marca, modelo o serie</label><input id="inventoryReportQuery" type="search" placeholder="Deja vacío para incluir todos" autocomplete="off"></div>
-      <div class="form-field"><label for="inventoryReportLocation">Localización</label><select id="inventoryReportLocation"><option value="">Todas las localizaciones</option>${locationOptionsMarkup}</select></div>
-      <div class="form-field"><label for="inventoryReportTracking">Tipo de control</label><select id="inventoryReportTracking"><option value="all">Todos los controles</option><option value="individual">Herramientas individuales</option><option value="cantidad">Materiales por cantidad</option></select></div>
-      <div class="form-field"><label for="inventoryReportStatus">Estado</label><select id="inventoryReportStatus"><option value="active">Activos</option><option value="inactive">Inactivos</option><option value="all">Todos los estados</option></select></div>
-    </div>
-    <section class="inventory-report-preview-shell"><div class="inventory-report-preview-heading"><strong>Vista previa</strong><span id="inventoryReportPreviewHint">Elige los criterios y genera la vista previa.</span></div><div id="inventoryReportPreview" class="inventory-report-preview"><div class="inventory-report-preview-empty">El informe aparecerá aquí antes de imprimirlo.</div></div></section>
-  </div>`;
-  const footerActions = `<button class="button button-secondary" data-action="build-inventory-report" type="button">Generar vista previa</button><button id="printInventoryReportBtn" class="button button-primary" data-action="print-inventory-report" type="button" disabled aria-disabled="true">Imprimir / Guardar PDF</button>`;
-  $('#inventoryReportPrintRoot').innerHTML = '';
-  openModal({ title:'Generar informe de inventario', description:'Prepara una fotografía actual del inventario para imprimir o guardar como PDF.', body, wide:true, footerActions });
+let inventoryReportFilterDraft = { query:'', locationId:'', tracking:'all', status:'active' };
+function normalizeInventoryReportFilters(filters = {}) {
+  const tracking = ['all','individual','cantidad'].includes(filters.tracking) ? filters.tracking : 'all';
+  const status = ['active','inactive','all'].includes(filters.status) ? filters.status : 'active';
+  return { query:String(filters.query ?? ''), locationId:String(filters.locationId ?? ''), tracking, status };
 }
-function invalidateInventoryReportPreview() {
-  const preview = $('#inventoryReportPreview', $('#modalRoot'));
-  if (!preview || preview.dataset.ready !== 'true') return;
-  preview.dataset.ready = 'false';
-  preview.innerHTML = '<div class="inventory-report-preview-empty">Los criterios han cambiado. Genera de nuevo la vista previa antes de imprimir.</div>';
-  $('#inventoryReportPreviewHint').textContent = 'Vista previa pendiente de actualizar.';
+function readInventoryReportFilterDraft(root = $('#modalRoot')) {
+  return normalizeInventoryReportFilters({
+    query:$('#inventoryReportQuery', root)?.value || '',
+    locationId:$('#inventoryReportLocation', root)?.value || '',
+    tracking:$('#inventoryReportTracking', root)?.value || 'all',
+    status:$('#inventoryReportStatus', root)?.value || 'active',
+  });
+}
+function rememberInventoryReportFilterDraft() {
+  const filters = $('#inventoryReportFilters', $('#modalRoot'));
+  if (filters) inventoryReportFilterDraft = readInventoryReportFilterDraft($('#modalRoot'));
+}
+function openInventoryReportModal(filters = inventoryReportFilterDraft) {
+  inventoryReportFilterDraft = normalizeInventoryReportFilters(filters);
+  const selected = inventoryReportFilterDraft;
+  const locations = sortLocationsForDisplay(state.locations || []);
+  const locationOptionsMarkup = locations.map(location => `<option value="${escapeHtml(location.id)}" ${String(location.id) === selected.locationId ? 'selected' : ''}>${escapeHtml(location.name)}${location.active ? '' : ' · Inactiva'}</option>`).join('');
+  const body = `<div class="inventory-report-setup">
+    <div class="callout inventory-report-callout"><strong>Informe imprimible</strong><span>Elige los filtros independientes del Inventario y genera una vista previa. Se abrirá en un segundo modal para revisarla e imprimirla o guardarla como PDF. El informe no modifica el libro.</span></div>
+    <div id="inventoryReportFilters" class="form-grid inventory-report-filters">
+      <div class="form-field full"><label for="inventoryReportQuery">Buscar por código, nombre, categoría, marca, modelo o serie</label><input id="inventoryReportQuery" type="search" value="${escapeHtml(selected.query)}" placeholder="Deja vacío para incluir todos" autocomplete="off"></div>
+      <div class="form-field"><label for="inventoryReportLocation">Localización</label><select id="inventoryReportLocation"><option value="" ${selected.locationId ? '' : 'selected'}>Todas las localizaciones</option>${locationOptionsMarkup}</select></div>
+      <div class="form-field"><label for="inventoryReportTracking">Tipo de control</label><select id="inventoryReportTracking"><option value="all" ${selected.tracking === 'all' ? 'selected' : ''}>Todos los controles</option><option value="individual" ${selected.tracking === 'individual' ? 'selected' : ''}>Herramientas individuales</option><option value="cantidad" ${selected.tracking === 'cantidad' ? 'selected' : ''}>Materiales por cantidad</option></select></div>
+      <div class="form-field"><label for="inventoryReportStatus">Estado</label><select id="inventoryReportStatus"><option value="active" ${selected.status === 'active' ? 'selected' : ''}>Activos</option><option value="inactive" ${selected.status === 'inactive' ? 'selected' : ''}>Inactivos</option><option value="all" ${selected.status === 'all' ? 'selected' : ''}>Todos los estados</option></select></div>
+    </div>
+  </div>`;
+  const footerActions = `<button class="button button-primary" data-action="build-inventory-report" type="button">Generar vista previa</button>`;
   $('#inventoryReportPrintRoot').innerHTML = '';
-  const printButton = $('#printInventoryReportBtn');
-  if (printButton) { printButton.disabled = true; printButton.setAttribute('aria-disabled', 'true'); }
+  openModal({ title:'Generar informe de inventario', description:'Selecciona los criterios. Después podrás revisar el informe en una pantalla modal independiente antes de imprimirlo.', body, wide:true, footerActions });
+}
+function openInventoryReportPreviewModal(markup, recordCount) {
+  $('#inventoryReportPrintRoot').innerHTML = markup;
+  const body = `<div id="inventoryReportPreviewScreen" class="inventory-report-final-preview"><div class="inventory-report-final-preview-document">${markup}</div></div>`;
+  const footerActions = `<button class="button button-secondary" data-action="back-inventory-report-filters" type="button">Volver a filtros</button><button id="printInventoryReportBtn" class="button button-primary" data-action="print-inventory-report" type="button">Imprimir / Guardar PDF</button>`;
+  openModal({ title:'Vista previa del informe', description:`${formatNumber(recordCount)} registros. Revísalo y, si es correcto, imprímelo o guárdalo como PDF desde aquí.`, body, wide:true, fullScreen:true, kicker:'INFORME DE INVENTARIO', footerActions });
 }
 async function generateInventoryReportPreview() {
-  const preview = $('#inventoryReportPreview', $('#modalRoot'));
-  if (!preview) return;
-  const buildButton = $('[data-action="build-inventory-report"]', $('#modalRoot'));
-  const printButton = $('#printInventoryReportBtn');
+  const modalRoot = $('#modalRoot');
+  const filtersRoot = $('#inventoryReportFilters', modalRoot);
+  if (!filtersRoot) return;
+  const filters = readInventoryReportFilterDraft(modalRoot);
+  inventoryReportFilterDraft = filters;
+  const buildButton = $('[data-action="build-inventory-report"]', modalRoot);
+  const errorBox = $('#modalError', modalRoot);
   if (buildButton) { buildButton.disabled = true; buildButton.textContent = 'Sincronizando…'; }
-  if (printButton) { printButton.disabled = true; printButton.setAttribute('aria-disabled', 'true'); }
-  preview.dataset.ready = 'false';
-  preview.innerHTML = '<div class="inventory-report-preview-empty"><span class="spinner"></span> Sincronizando los datos para preparar el informe…</div>';
+  if (errorBox) { errorBox.textContent = ''; errorBox.classList.add('hidden'); }
   try {
     await loadState({ silent:true });
-    if ($('#inventoryReportPreview', $('#modalRoot')) !== preview) return;
+    if ($('#inventoryReportFilters', $('#modalRoot')) !== filtersRoot) return;
     if (!workbookLoaded) throw new Error(loadError || 'No se pudo sincronizar el libro para generar el informe.');
-    const filters = {
-      query:$('#inventoryReportQuery', $('#modalRoot'))?.value || '',
-      locationId:$('#inventoryReportLocation', $('#modalRoot'))?.value || '',
-      tracking:$('#inventoryReportTracking', $('#modalRoot'))?.value || 'all',
-      status:$('#inventoryReportStatus', $('#modalRoot'))?.value || 'active',
-    };
     const model = buildInventoryReportModel(state.tools || [], filters, state.locations || []);
     const markup = renderInventoryReportDocument(filters, model);
-    preview.innerHTML = markup;
-    preview.dataset.ready = 'true';
-    $('#inventoryReportPreviewHint').textContent = `${formatNumber(model.tools.length)} registros · ${filters.status === 'active' ? 'activos' : filters.status === 'inactive' ? 'inactivos' : 'todos los estados'}`;
-    $('#inventoryReportPrintRoot').innerHTML = markup;
-    if (printButton) { printButton.disabled = false; printButton.setAttribute('aria-disabled', 'false'); }
+    openInventoryReportPreviewModal(markup, model.tools.length);
   } catch (error) {
-    if ($('#inventoryReportPreview', $('#modalRoot')) !== preview) return;
-    preview.dataset.ready = 'false';
-    preview.innerHTML = `<div class="inventory-report-preview-error">${escapeHtml(error.message || 'No se pudo generar el informe.')}</div>`;
-    $('#inventoryReportPreviewHint').textContent = 'No se pudo preparar la vista previa.';
-    $('#inventoryReportPrintRoot').innerHTML = '';
+    if ($('#inventoryReportFilters', $('#modalRoot')) !== filtersRoot) return;
+    if (errorBox) { errorBox.textContent = error.message || 'No se pudo generar el informe.'; errorBox.classList.remove('hidden'); }
     toast(error.message || 'No se pudo generar el informe.', 'error');
   } finally {
-    if (buildButton) { buildButton.disabled = false; buildButton.textContent = 'Generar vista previa'; }
+    if (buildButton?.isConnected) { buildButton.disabled = false; buildButton.textContent = 'Generar vista previa'; }
   }
 }
 function printInventoryReport() {
@@ -1881,6 +1885,7 @@ async function handleAction(action, id) {
     case 'delete-tool': await deleteInactiveTool(id); break;
     case 'inventory-report': openInventoryReportModal(); break;
     case 'build-inventory-report': await generateInventoryReportPreview(); break;
+    case 'back-inventory-report-filters': openInventoryReportModal(inventoryReportFilterDraft); break;
     case 'print-inventory-report': printInventoryReport(); break;
     case 'export-csv': exportInventoryCsv(); break;
     case 'export-movements': exportMovementsCsv(); break;
@@ -2041,10 +2046,10 @@ $('#modalRoot').addEventListener('input', event => {
     const rows = $('#locationClientRows');
     if (rows) rows.innerHTML = renderLocationClientRows(event.target.value, $('#locationClientId')?.value || '');
   }
-  if (event.target.closest?.('#inventoryReportFilters')) invalidateInventoryReportPreview();
+  if (event.target.closest?.('#inventoryReportFilters')) rememberInventoryReportFilterDraft();
 });
 $('#modalRoot').addEventListener('change', event => {
-  if (event.target.closest?.('#inventoryReportFilters')) invalidateInventoryReportPreview();
+  if (event.target.closest?.('#inventoryReportFilters')) rememberInventoryReportFilterDraft();
 });
 $('#modalRoot').addEventListener('pointerdown', event => {
   const row = event.target.closest('[data-location-client-choice]');

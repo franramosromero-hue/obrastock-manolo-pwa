@@ -439,12 +439,9 @@ select option{background:#17222c;color:#edf3f7}
 .inventory-report-filters{margin:8px 0 14px}
 .inventory-report-callout{align-items:flex-start;gap:6px}
 .inventory-report-callout span{display:block;color:inherit;font-size:10px;line-height:1.5}
-.inventory-report-preview-shell{border-top:1px solid var(--line-soft);padding-top:12px}
-.inventory-report-preview-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:9px;color:var(--text);font-size:11px}
-.inventory-report-preview-heading span{color:var(--muted);font-size:9px;text-align:right}
-.inventory-report-preview{max-height:48vh;overflow:auto;border:1px solid #d9e1e4;border-radius:10px;background:#e8eef0;overscroll-behavior:contain}
-.inventory-report-preview-empty,.inventory-report-preview-error{padding:24px;text-align:center;color:#61717a;font-size:11px}
-.inventory-report-preview-error{color:#9a3b3b}
+.inventory-report-final-preview{display:flex;flex:1 1 auto;align-items:flex-start;justify-content:center;min-width:0;min-height:0;overflow:auto;border:1px solid #d9e1e4;border-radius:10px;background:#e8eef0;overscroll-behavior:contain}
+.inventory-report-final-preview-document{width:100%;min-width:900px;max-width:1180px;min-height:100%;margin:0 auto;background:#fff;box-shadow:0 3px 16px rgba(17,35,42,.14)}
+.inventory-report-final-preview-document .inventory-report-document{min-height:100%;padding:24px}
 .inventory-report-document{padding:24px;background:#fff;color:#1b2930;font-family:Arial,Helvetica,sans-serif;font-size:10px;line-height:1.42}
 .inventory-report-header{display:grid;grid-template-columns:minmax(150px,1fr) minmax(0,2fr);align-items:center;gap:22px;padding-bottom:14px;border-bottom:2px solid #218e7a}
 .inventory-report-brand{display:flex;align-items:center;gap:10px;color:#153d38}
@@ -487,8 +484,7 @@ select option{background:#17222c;color:#edf3f7}
   .inventory-report-heading{text-align:left}
   .inventory-report-filter-summary ul{grid-template-columns:repeat(2,minmax(0,1fr))}
   .inventory-report-summary{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .inventory-report-preview-heading{align-items:flex-start;flex-direction:column}
-  .inventory-report-preview-heading span{text-align:left}
+  .inventory-report-final-preview-document .inventory-report-document{padding:18px}
 }
 @page{size:A4 landscape;margin:13mm 12mm 17mm;@bottom-right{content:"Página " counter(page);color:#647379;font-size:8pt}}
 @media print{
@@ -496,7 +492,6 @@ select option{background:#17222c;color:#edf3f7}
   body>:not(#inventoryReportPrintRoot){display:none!important}
   #inventoryReportPrintRoot{display:block!important;position:static!important;width:100%!important;margin:0!important;padding:0!important;overflow:visible!important}
   #inventoryReportPrintRoot .inventory-report-document{padding:0!important;border:0!important;border-radius:0!important;background:#fff!important;box-shadow:none!important;color:#111!important;font-size:8pt}
-  #inventoryReportPrintRoot .inventory-report-preview{max-height:none!important;overflow:visible!important}
   .inventory-report-header{grid-template-columns:minmax(130px,1fr) minmax(0,2fr)}
   .inventory-report-table{font-size:7pt}
   .inventory-report-table th,.inventory-report-table td{padding:4px 4px}

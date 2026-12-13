@@ -22,7 +22,7 @@ const vm = require('node:vm');
       return new Promise(resolve => { releaseCacheOpen = () => resolve(cache); });
     },
     async match() { return null; },
-    async keys() { return ['obrastock-pwa-v0.4.18', 'otra-aplicacion-cache']; },
+    async keys() { return ['obrastock-pwa-v0.4.19', 'otra-aplicacion-cache']; },
     async delete(name) { deletedCaches.push(name); return true; },
   };
   let skippedWaiting = false;
@@ -47,18 +47,18 @@ const vm = require('node:vm');
   await installPromise;
   assert.equal(skippedWaiting, true, 'La nueva versión debe solicitar activación inmediata.');
   assert.ok(installRequests.length > 0 && installRequests.every(request => request.cache === 'reload'), 'La instalación debe descargar todos los recursos saltándose la caché HTTP.');
-  assert.ok(installRequests.some(request => request.url === 'https://example.test/obrastock/app.js?v=0.4.19'), 'La caché debe incluir la URL versionada de app.js.');
-  assert.ok(installRequests.some(request => request.url === 'https://example.test/obrastock/style.css?v=0.4.19'), 'La caché debe incluir la URL versionada de style.css.');
+  assert.ok(installRequests.some(request => request.url === 'https://example.test/obrastock/app.js?v=0.4.20'), 'La caché debe incluir la URL versionada de app.js.');
+  assert.ok(installRequests.some(request => request.url === 'https://example.test/obrastock/style.css?v=0.4.20'), 'La caché debe incluir la URL versionada de style.css.');
 
   let activationPromise;
   listeners.get('activate')({ waitUntil(promise) { activationPromise = Promise.resolve(promise); } });
   await activationPromise;
-  assert.deepEqual(deletedCaches, ['obrastock-pwa-v0.4.18'], 'La activación solo debe borrar cachés antiguas propias de ObraStock, no las de otros sitios.');
+  assert.deepEqual(deletedCaches, ['obrastock-pwa-v0.4.19'], 'La activación solo debe borrar cachés antiguas propias de ObraStock, no las de otros sitios.');
 
   let responsePromise;
   let cacheLifetimePromise;
   const event = {
-    request:new Request('https://example.test/obrastock/app.js?v=0.4.19'),
+    request:new Request('https://example.test/obrastock/app.js?v=0.4.20'),
     respondWith(promise) { responsePromise = promise; },
     waitUntil(promise) { cacheLifetimePromise = Promise.resolve(promise); },
   };
