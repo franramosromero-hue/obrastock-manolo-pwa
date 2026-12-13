@@ -1521,6 +1521,7 @@ function openDetail(id) {
   const tool = getTool(id);
   if (!tool) return;
   const history = state.movements.filter(m => String(m.tool_id) === String(tool.id)).sort((a,b) => b.date.localeCompare(a.date) || b.id-a.id);
+  const reviews = tool.reviews || [];
   const currentText = tool.tracking_type === 'individual' ? (tool.current_location_name || 'Sin ubicación') : `${formatNumber(tool.total_stock)} ${tool.unit} en total`;
   const attrs = Object.entries(tool.attributes || {});
   const attributesHtml = attrs.length ? attrs.map(([key,val]) => `<div class="detail-field"><span>${escapeHtml(key)}</span><strong>${escapeHtml(val || '—')}</strong></div>`).join('') : '';
@@ -1532,14 +1533,21 @@ function openDetail(id) {
   const technicalSheetCard = tool.technical_sheet_path
     ? `<button class="attachment-link" type="button" data-attachment-preview data-preview-type="pdf" data-preview-path="${escapeHtml(tool.technical_sheet_path)}" data-preview-name="${escapeHtml(tool.technical_sheet_name || 'Ficha_tecnica.pdf')}"><span class="attachment-file-icon">PDF</span><span><strong>Ficha técnica vigente</strong><small>${escapeHtml(tool.technical_sheet_name || 'Previsualizar ficha técnica')}</small></span><span class="attachment-open">Vista previa ↗</span></button>`
     : `<div class="attachment-empty">Sin ficha técnica PDF</div>`;
-  const reviewCards = (tool.reviews || []).map(review => `<button class="attachment-link review-attachment" type="button" data-attachment-preview data-preview-type="pdf" data-preview-path="${escapeHtml(review.path)}" data-preview-name="${escapeHtml(review.name || `Revision_${review.date || 'sin_fecha'}.pdf`)}"><span class="attachment-file-icon">PDF</span><span><strong>Revisión · ${formatDate(review.date)}</strong><small>${escapeHtml(review.name || 'Documento PDF')}</small></span><span class="attachment-open">Vista previa ↗</span></button>`).join('');
-  const attachmentsHtml = `<div class="detail-section-heading">Manual, ficha técnica y fotografías</div><div class="detail-attachments">
-    ${tool.manual_path ? `<button class="attachment-link" type="button" data-attachment-preview data-preview-type="pdf" data-preview-path="${escapeHtml(tool.manual_path)}" data-preview-name="${escapeHtml(tool.manual_name || 'Manual.pdf')}"><span class="attachment-file-icon">PDF</span><span><strong>Manual de uso</strong><small>${escapeHtml(tool.manual_name || 'Previsualizar documento PDF')}</small></span><span class="attachment-open">Vista previa ↗</span></button>` : `<div class="attachment-empty">Sin manual PDF añadido</div>`}
-    ${technicalSheetCard}
-    ${imageCards || '<div class="attachment-empty">Sin imágenes añadidas</div>'}
-  </div>
-  <div class="detail-section-heading">Historial de revisiones</div><div class="review-history-list">${reviewCards || '<div class="attachment-empty">Sin revisiones registradas</div>'}</div>`;
-  const historyHtml = history.length ? history.map(m => `<div class="history-row"><div class="history-date">${formatDate(m.date)}</div><div><strong>${escapeHtml(movementLabel(m.movement_type))}: ${escapeHtml(m.from_name || '—')} → ${escapeHtml(m.to_name || (m.movement_type==='baja'?'Baja':'—'))}</strong><p>${m.tracking_type==='cantidad'?`${formatNumber(m.quantity)} ${escapeHtml(m.unit)} · `:''}${m.responsible?`Responsable: ${escapeHtml(m.responsible)} · `:''}${m.due_date?`Devolución: ${formatDate(m.due_date)} · `:''}${escapeHtml(m.notes || '')}</p></div></div>`).join('') : '<div class="empty-alerts">No hay movimientos de esta ficha.</div>';
+  const manualCard = tool.manual_path
+    ? `<button class="attachment-link" type="button" data-attachment-preview data-preview-type="pdf" data-preview-path="${escapeHtml(tool.manual_path)}" data-preview-name="${escapeHtml(tool.manual_name || 'Manual.pdf')}"><span class="attachment-file-icon">PDF</span><span><strong>Manual de uso</strong><small>${escapeHtml(tool.manual_name || 'Previsualizar documento PDF')}</small></span><span class="attachment-open">Vista previa ↗</span></button>`
+    : `<div class="attachment-empty">Sin manual PDF añadido</div>`;
+  const attachmentsHtml = `<div class="detail-section-heading">Manual, ficha técnica y fotografías</div><div class="detail-attachments">${manualCard}${technicalSheetCard}${imageCards || '<div class="attachment-empty">Sin imágenes añadidas</div>'}</div>`;
+  const reviewRows = reviews.map(review => {
+    const previewName = review.name || ('Revision_' + (review.date || 'sin_fecha') + '.pdf');
+    return `<tr><td class="detail-history-date">${formatDate(review.date)}</td><td class="detail-history-file-cell" title="${escapeHtml(previewName)}">${escapeHtml(previewName)}</td><td class="detail-history-action-cell"><button class="button button-secondary button-small detail-history-preview-button" type="button" data-attachment-preview data-preview-type="pdf" data-preview-path="${escapeHtml(review.path)}" data-preview-name="${escapeHtml(previewName)}" aria-label="Previsualizar revisión del ${formatDate(review.date)}">Previsualizar</button></td></tr>`;
+  }).join('');
+  const locationRows = history.map(m => {
+    const destination = m.to_name || (m.movement_type === 'baja' ? 'Baja' : '—');
+    const quantity = m.tracking_type === 'cantidad' ? `${formatNumber(m.quantity)} ${escapeHtml(m.unit)}` : '—';
+    return `<tr><td class="detail-history-date">${formatDate(m.date)}</td><td>${escapeHtml(movementLabel(m.movement_type))}</td><td>${escapeHtml(m.from_name || '—')}</td><td>${escapeHtml(destination)}</td><td>${quantity}</td><td>${escapeHtml(m.responsible || '—')}</td><td>${formatDate(m.due_date)}</td><td class="detail-history-notes">${escapeHtml(m.notes || '—')}</td></tr>`;
+  }).join('');
+  const reviewCount = reviews.length;
+  const locationCount = history.length;
   let controls = '';
   if (tool.active) {
     controls = tool.tracking_type === 'individual'
@@ -1549,7 +1557,7 @@ function openDetail(id) {
     if (tool.tracking_type === 'individual') controls += `<button class="button button-secondary button-small" data-action="reactivate-tool" data-id="${tool.id}" type="button">Reactivar</button>`;
     controls += `<button class="button button-danger button-small" data-action="delete-tool" data-id="${tool.id}" type="button">Eliminar definitivamente</button>`;
   }
-  const body = `<div class="detail-top"><div><h3 class="detail-title">${escapeHtml(tool.name)}</h3><p class="detail-subtitle">${escapeHtml(tool.code || 'Sin código individual')}${tool.category ? ` · ${escapeHtml(tool.category)}` : ''}</p></div><div>${tool.active ? '<span class="status-chip active">Activa</span>' : '<span class="status-chip inactive">Inactiva</span>'}</div></div>
+  const dataPanel = `<section class="detail-tab-panel" id="toolDetailPanelData" data-detail-panel="data" role="tabpanel" aria-labelledby="toolDetailTabData" tabindex="0">
     <div class="detail-grid">
       ${tool.tracking_type==='individual' ? `<div class="detail-field"><span>Ubicación actual</span><strong>${escapeHtml(currentText)}</strong></div><div class="detail-field"><span>Responsable</span><strong>${escapeHtml(tool.responsible || '—')}</strong></div><div class="detail-field"><span>Devolución prevista</span><strong>${formatDate(tool.due_date)}</strong></div><div class="detail-field"><span>Fecha de caducidad</span><strong>${formatDate(tool.expiry_date)}${tool.expiry_ignored ? ' · aviso silenciado' : ''}</strong></div>` : `<div class="detail-field"><span>Existencias totales</span><strong>${formatNumber(tool.total_stock)} ${escapeHtml(tool.unit)}</strong></div><div class="detail-field"><span>Stock mínimo</span><strong>${formatNumber(tool.minimum_stock)} ${escapeHtml(tool.unit)}</strong></div><div class="detail-field"><span>Tipo de control</span><strong>Por cantidades</strong></div>`}
       <div class="detail-field"><span>Tipo</span><strong>${escapeHtml(tool.category || tool.name)}</strong></div>
@@ -1564,7 +1572,22 @@ function openDetail(id) {
       ${tool.source_file ? `<div class="detail-field" style="grid-column:1/-1"><span>Origen de los datos</span><strong>${escapeHtml(tool.source_file)}</strong></div>` : ''}
     </div>
     ${attachmentsHtml}
-    <div class="detail-section-heading">Historial de localizaciones y movimientos</div><div class="history-list">${historyHtml}</div>`;
+  </section>`;
+  const reviewsPanel = `<section class="detail-tab-panel" id="toolDetailPanelReviews" data-detail-panel="reviews" role="tabpanel" aria-labelledby="toolDetailTabReviews" tabindex="0" hidden>
+    <div class="detail-tab-panel-heading"><div><h3>Historial de revisiones</h3><p>PDF escaneados con su fecha de realización.</p></div><span class="detail-tab-record-count">${reviewCount} ${reviewCount === 1 ? 'revisión' : 'revisiones'}</span></div>
+    ${reviewCount ? `<div class="detail-history-table-wrap" role="region" aria-label="Tabla del historial de revisiones" tabindex="0"><table class="detail-history-table detail-review-table"><thead><tr><th scope="col">Fecha</th><th scope="col">Documento PDF</th><th scope="col">Vista previa</th></tr></thead><tbody>${reviewRows}</tbody></table></div>` : `<div class="attachment-empty">Sin revisiones registradas</div>`}
+  </section>`;
+  const locationsPanel = `<section class="detail-tab-panel" id="toolDetailPanelLocations" data-detail-panel="locations" role="tabpanel" aria-labelledby="toolDetailTabLocations" tabindex="0" hidden>
+    <div class="detail-tab-panel-heading"><div><h3>Historial de localizaciones y movimientos</h3><p>Ordenado desde el registro más reciente.</p></div><span class="detail-tab-record-count">${locationCount} ${locationCount === 1 ? 'registro' : 'registros'}</span></div>
+    ${locationCount ? `<div class="detail-history-table-wrap" role="region" aria-label="Tabla del historial de localizaciones y movimientos" tabindex="0"><table class="detail-history-table detail-location-table"><thead><tr><th scope="col">Fecha</th><th scope="col">Movimiento</th><th scope="col">Origen</th><th scope="col">Destino</th><th scope="col">Cantidad</th><th scope="col">Responsable</th><th scope="col">Devolución prevista</th><th scope="col">Observaciones</th></tr></thead><tbody>${locationRows}</tbody></table></div>` : `<div class="attachment-empty">No hay movimientos de esta ficha.</div>`}
+  </section>`;
+  const tabs = `<div class="detail-tabs" role="tablist" aria-label="Secciones de la ficha de herramienta">
+    <button class="detail-tab is-active" id="toolDetailTabData" type="button" role="tab" aria-selected="true" aria-controls="toolDetailPanelData" tabindex="0" data-detail-tab="data">Datos</button>
+    <button class="detail-tab" id="toolDetailTabReviews" type="button" role="tab" aria-selected="false" aria-controls="toolDetailPanelReviews" tabindex="-1" data-detail-tab="reviews">Revisiones <span class="detail-tab-count">${reviewCount}</span></button>
+    <button class="detail-tab" id="toolDetailTabLocations" type="button" role="tab" aria-selected="false" aria-controls="toolDetailPanelLocations" tabindex="-1" data-detail-tab="locations"><span class="detail-tab-label">Localizaciones y movimientos</span><span class="detail-tab-count">${locationCount}</span></button>
+  </div>`;
+  const body = `<div class="detail-top"><div><h3 class="detail-title">${escapeHtml(tool.name)}</h3><p class="detail-subtitle">${escapeHtml(tool.code || 'Sin código individual')}${tool.category ? ` · ${escapeHtml(tool.category)}` : ''}</p></div><div>${tool.active ? '<span class="status-chip active">Activa</span>' : '<span class="status-chip inactive">Inactiva</span>'}</div></div>
+    ${tabs}${dataPanel}${reviewsPanel}${locationsPanel}`;
   openModal({ title:'Ficha de herramienta', description:tool.tracking_type==='individual' ? `Código ${tool.code}` : 'Control de existencias por localización', body, wide:true, kicker:'FICHA E HISTORIAL', footerActions:controls });
 }
 
@@ -2130,8 +2153,38 @@ $('#modalRoot').addEventListener('click', event => {
   if (modalCanClose && (event.target.closest('[data-modal-close]') || event.target.classList.contains('modal-backdrop'))) {
     closeModal(); return;
   }
+  const detailTab = event.target.closest('[data-detail-tab]');
+  if (detailTab) {
+    const root = $('#modalRoot');
+    const selected = detailTab.dataset.detailTab;
+    root.querySelectorAll('[data-detail-tab]').forEach(tab => {
+      const isSelected = tab.dataset.detailTab === selected;
+      tab.classList.toggle('is-active', isSelected);
+      tab.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+      tab.tabIndex = isSelected ? 0 : -1;
+    });
+    root.querySelectorAll('[data-detail-panel]').forEach(panel => {
+      panel.hidden = panel.dataset.detailPanel !== selected;
+    });
+    return;
+  }
   const button = event.target.closest('[data-action]');
   if (button) handleAction(button.dataset.action, button.dataset.id || button.dataset.theme || '').catch(error => toast(error.message, 'error'));
+});
+$('#modalRoot').addEventListener('keydown', event => {
+  const tab = event.target.closest('[data-detail-tab]');
+  if (!tab) return;
+  const tabs = [...$('#modalRoot').querySelectorAll('[data-detail-tab]')];
+  const currentIndex = tabs.indexOf(tab);
+  let nextIndex = currentIndex;
+  if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % tabs.length;
+  else if (event.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+  else if (event.key === 'Home') nextIndex = 0;
+  else if (event.key === 'End') nextIndex = tabs.length - 1;
+  else return;
+  event.preventDefault();
+  tabs[nextIndex]?.click();
+  tabs[nextIndex]?.focus();
 });
 document.addEventListener('click', event => {
   const closeButton = event.target.closest('[data-preview-close]');

@@ -1,6 +1,12 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # Registro de cambios de ObraStock PWA
 
+## 0.4.27 · 9 de diciembre de 2026
+
+- Rediseñadas las fichas de herramientas con pestañas independientes **Datos**, **Revisiones** y **Localizaciones y movimientos**.
+- Los historiales se muestran en tablas compactas con desplazamiento propio y cabecera fija; cada fila de revisión incluye **Previsualizar** mediante el visor PDF existente.
+- El cambio es solo visual: no altera el esquema XLSX 1.3 ni modifica el libro o los adjuntos de Dropbox.
+
 ## 0.4.26 · 9 de diciembre de 2026
 
 - Añadida a las fichas individuales una **Ficha técnica PDF vigente**: hay un solo documento y subir otro lo reemplaza tras guardar correctamente el libro.

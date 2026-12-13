@@ -1,9 +1,10 @@
-# ObraStock PWA 0.4.26 · guía rápida
+# ObraStock PWA 0.4.27 · guía rápida
 
 ## Qué cambia
 
 Esta versión es una **aplicación web instalable e independiente en cada dispositivo**. Ya no necesita que el Mac actúe como servidor: el iPad y el Mac abren su propia instalación y cada uno se conecta directamente a Dropbox. El libro XLSX de Dropbox es la base compartida; usad solo un dispositivo a la vez.
 
+- En 0.4.27, las fichas de herramientas se dividen en pestañas independientes **Datos**, **Revisiones** y **Localizaciones y movimientos**. Cada historial se consulta en una tabla compacta con desplazamiento propio y cabecera fija; cada revisión ofrece **Previsualizar** en el visor PDF. El cambio es visual: no modifica XLSX 1.3 ni los datos de Dropbox.
 - En las fichas individuales, **Ficha técnica PDF vigente** guarda un único documento que se puede reemplazar. **Historial de revisiones** admite cualquier cantidad de PDFs; cada revisión requiere la fecha en que se realizó, se conserva al añadir las siguientes y se puede abrir en el visor PDF existente. No calcula vencimientos ni envía avisos de revisión.
 
 - Libro activo preparado en Dropbox: `/Apps/ObraStockManolo/Modelo_inventario.xlsx`.
@@ -37,7 +38,7 @@ El libro ya está en la carpeta de aplicación de Dropbox que corresponde a `Obr
 - Antes de guardar se comprueba la revisión del libro. Si Dropbox la cambia justo durante la escritura, ObraStock sincroniza y solo reintenta automáticamente cuando puede conservar los cambios remotos sin pisar ediciones simultáneas en los mismos campos. Si la ficha también cambió, detiene el guardado y pide volver a abrirla para revisar los datos actuales.
 - Al guardar un adjunto, si cambia el libro durante la escritura, ObraStock sincroniza e intenta vincularlo una vez solo si ese hueco sigue intacto. La Ficha técnica reemplaza su documento anterior solo después de guardar con éxito; las revisiones se añaden como filas nuevas y nunca sustituyen otras fechas.
 - La barra verde animada aparece mientras ObraStock sincroniza y guarda cambios en Dropbox, sube un adjunto, crea un libro o genera una copia. Es indeterminada; no representa un porcentaje.
-- En las fichas, los botones de acción quedan en el pie fijo del diálogo; solo el contenido y el historial se desplazan, para que la barra de scroll no los tape.
+- En las fichas, los botones de acción quedan en el pie fijo del diálogo. Los historiales de Revisiones y Localizaciones y movimientos tienen desplazamiento propio y cabecera fija; en móvil, la tabla de movimientos permite desplazamiento horizontal.
 - Los manuales, la Ficha técnica, cada PDF de revisión y las imágenes se abren en la vista previa a pantalla completa ya existente, con descarga opcional; al cerrar, vuelves a la app tal como estaba.
 - No editéis el Excel con Numbers o Excel mientras la aplicación lo está usando. Cerrad o sincronizad un dispositivo antes de pasar al otro.
 - Se necesita Internet para consultar o guardar la base compartida. La app puede recordar su interfaz sin conexión, pero no promete edición offline ni sincronización aplazada.

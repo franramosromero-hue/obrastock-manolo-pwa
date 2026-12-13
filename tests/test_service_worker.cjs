@@ -47,8 +47,8 @@ const vm = require('node:vm');
   await installPromise;
   assert.equal(skippedWaiting, true, 'La nueva versión debe solicitar activación inmediata.');
   assert.ok(installRequests.length > 0 && installRequests.every(request => request.cache === 'reload'), 'La instalación debe descargar todos los recursos saltándose la caché HTTP.');
-  assert.ok(installRequests.some(request => request.url === 'https://example.test/obrastock/app.js?v=0.4.26'), 'La caché debe incluir la URL versionada de app.js.');
-  assert.ok(installRequests.some(request => request.url === 'https://example.test/obrastock/style.css?v=0.4.26'), 'La caché debe incluir la URL versionada de style.css.');
+  assert.ok(installRequests.some(request => request.url === 'https://example.test/obrastock/app.js?v=0.4.27'), 'La caché debe incluir la URL versionada de app.js.');
+  assert.ok(installRequests.some(request => request.url === 'https://example.test/obrastock/style.css?v=0.4.27'), 'La caché debe incluir la URL versionada de style.css.');
 
   let activationPromise;
   listeners.get('activate')({ waitUntil(promise) { activationPromise = Promise.resolve(promise); } });
@@ -58,7 +58,7 @@ const vm = require('node:vm');
   let responsePromise;
   let cacheLifetimePromise;
   const event = {
-    request:new Request('https://example.test/obrastock/app.js?v=0.4.26'),
+    request:new Request('https://example.test/obrastock/app.js?v=0.4.27'),
     respondWith(promise) { responsePromise = promise; },
     waitUntil(promise) { cacheLifetimePromise = Promise.resolve(promise); },
   };
