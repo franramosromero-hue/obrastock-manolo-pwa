@@ -1,6 +1,13 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # Registro de cambios de ObraStock PWA
 
+## 0.4.21 · 9 de diciembre de 2026
+
+- Ajustada la vista previa adaptable: el modal puede aprovechar pantallas de escritorio; en iPad la hoja se contrae al ancho disponible, con tablas de ancho fijo y texto envolvente para evitar columnas cortadas.
+- Cambiado a negro el texto gris del informe para mejorar el contraste en pantalla e impresión.
+- Añadidos botones de opción para elegir **Formal y completo** o **Compacto**. El compacto omite el listado detallado de herramientas individuales y conserva el resumen y los materiales desglosados por localización con sus totales.
+- No cambia el esquema XLSX 1.2 ni modifica Dropbox o los datos.
+
 ## 0.4.20 · 9 de diciembre de 2026
 
 - Separado el informe en dos pantallas modales: primero se eligen los filtros; después se abre un modal independiente a pantalla completa con la vista previa final.
