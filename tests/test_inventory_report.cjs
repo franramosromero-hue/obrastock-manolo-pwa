@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const app = fs.readFileSync(require.resolve('../app.js'), 'utf8');
+const index = fs.readFileSync(require.resolve('../index.html'), 'utf8');
+const css = fs.readFileSync(require.resolve('../style.css'), 'utf8');
+
+assert.match(app, /data-action="inventory-report"[^>]*>▤ Generar informe/, 'Inventario debe ofrecer la generación del informe.');
+assert.match(app, /case 'inventory-report': openInventoryReportModal\(\); break;/, 'La acción de informe debe abrir sus filtros.');
+assert.match(app, /case 'build-inventory-report': await generateInventoryReportPreview\(\); break;/, 'La vista previa debe poder generarse desde el formulario.');
+assert.match(app, /case 'print-inventory-report': printInventoryReport\(\); break;/, 'La vista previa debe poder imprimirse o guardarse como PDF.');
+assert.match(app, /id="inventoryReportQuery"[\s\S]*id="inventoryReportLocation"[\s\S]*id="inventoryReportTracking"[\s\S]*id="inventoryReportStatus"/, 'El informe debe tener filtros propios de texto, lugar, tipo y estado.');
+assert.match(app, /No modifica el libro ni utiliza los filtros de la pantalla de Inventario/, 'El informe debe explicar que sus filtros son independientes y no modifica datos.');
+assert.match(app, /function renderInventoryReportDocument[\s\S]*?Criterios del informe[\s\S]*?Herramientas individuales[\s\S]*?Materiales por cantidad[\s\S]*?Preparado por[\s\S]*?Revisado \/ recibido/, 'La impresión debe incluir encabezado formal, filtros, secciones y espacios de firma.');
+assert.match(app, /function printInventoryReport\(\)[\s\S]*?window\.print\(\)/, 'La acción debe invocar el diálogo nativo de impresión/PDF.');
+assert.match(index, /<div id="inventoryReportPrintRoot"><\/div>/, 'La página debe reservar un contenedor aislado para imprimir solo el informe.');
+assert.match(css, /@page\{size:A4 landscape/, 'El informe debe usar una página A4 horizontal adecuada para sus columnas.');
+assert.match(css, /@bottom-right\{content:"Página "\s*counter\(page\)/, 'La hoja impresa debe intentar incluir la numeración de página.');
+assert.match(css, /@media print\{[\s\S]*?body>:not\(#inventoryReportPrintRoot\)[\s\S]*?#inventoryReportPrintRoot\{display:block/, 'Al imprimir, la hoja debe mostrar el informe y ocultar el resto de la aplicación.');
+
+const start = app.indexOf('function selectInventoryReportTools(');
+const helpersEnd = app.indexOf('function inventoryReportStatus(', start);
+const renderStart = helpersEnd;
+const renderEnd = app.indexOf('function openInventoryReportModal(', renderStart);
+assert.ok(start >= 0 && helpersEnd > start && renderEnd > renderStart, 'Las funciones del informe deben estar disponibles para probar filtros, subtotales y composición.');
+const helperSource = app.slice(start, helpersEnd);
+const renderSource = app.slice(renderStart, renderEnd);
+const context = {
+  normalize(value) { return String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim(); },
+  escapeHtml(value) { return String(value ?? '').replace(/[&<>\"']/g, ch => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '\"':'&quot;', "'":'&#39;' }[ch])); },
+  formatDate(value) { return value || '—'; },
+  formatNumber(value) { return String(value ?? 0); },
+  state:{ locations:[] },
+};
+vm.runInNewContext(`${helperSource}\n${renderSource}\nglobalThis.reportHelpers = { selectInventoryReportTools, inventoryReportStockRows, buildInventoryReportModel, renderInventoryReportDocument };`, context, { filename:'inventory-report-helpers.js' });
+const { selectInventoryReportTools, inventoryReportStockRows, buildInventoryReportModel, renderInventoryReportDocument } = context.reportHelpers;
+const tools = [
+  { id:1, code:'H-01', name:'Martillo', category:'Manuales', tracking_type:'individual', active:true, current_location_id:10 },
+  { id:2, code:'H-02', name:'Taladro', category:'Eléctrica', tracking_type:'individual', active:false, current_location_id:null },
+  { id:3, code:'', name:'Tornillos', category:'Fijación', tracking_type:'cantidad', active:true, unit:'uds.', stock_by_location:{ '10':5, '20':3 } },
+  { id:4, code:'', name:'Pintura', category:'Acabados', tracking_type:'cantidad', active:false, unit:'litros', stock_by_location:{ '10':2 } },
+  { id:5, code:'', name:'Guantes', category:'Protección', tracking_type:'cantidad', active:true, unit:'pares', stock_by_location:{} },
+];
+const locations = [{ id:10, name:'Almacén' }, { id:20, name:'Obra Norte' }];
+const active = buildInventoryReportModel(tools, { query:'', locationId:'', tracking:'all', status:'active' }, locations);
+assert.equal(active.tools.length, 3, 'El estado predeterminado del informe incluye solo fichas activas.');
+assert.equal(active.individualTools.length, 1);
+assert.equal(active.quantityItems.length, 2);
+const activeScrews = active.quantityItems.find(item => item.tool.id === 3);
+assert.equal(activeScrews.total, 8, 'El total por cantidades suma las localizaciones incluidas.');
+assert.deepEqual(JSON.parse(JSON.stringify(activeScrews.rows.map(row => [row.locationName,row.quantity]))), [['Almacén',5],['Obra Norte',3]], 'El desglose debe conservar una fila por localización.');
+assert.deepEqual(JSON.parse(JSON.stringify(active.totalsByUnit)), [['uds.',8]], 'El resumen debe agrupar existencias por unidad, sin sumar unidades incompatibles.');
+const byLocation = buildInventoryReportModel(tools, { query:'', locationId:'10', tracking:'cantidad', status:'all' }, locations);
+assert.equal(byLocation.tools.length, 2, 'La localización filtra artículos con existencia en ese lugar.');
+const filteredScrews = byLocation.quantityItems.find(item => item.tool.id === 3);
+assert.equal(filteredScrews.total, 5, 'Al elegir una localización, el total del material se limita a la localización seleccionada.');
+assert.equal(filteredScrews.rows.length, 1);
+const inactive = selectInventoryReportTools(tools, { query:'taladro', locationId:'', tracking:'individual', status:'inactive' });
+assert.deepEqual(JSON.parse(JSON.stringify(inactive.map(tool => tool.id))), [2], 'La búsqueda, el tipo y el estado se aplican conjuntamente.');
+const noStock = inventoryReportStockRows(tools.find(tool => tool.id === 5), '', locations);
+assert.equal(noStock[0].locationName, 'Sin existencias', 'Los materiales sin saldo deben seguir visibles cuando no se filtra por localización.');
+assert.equal(noStock[0].quantity, 0);
+context.state.locations = locations;
+const reportHtml = renderInventoryReportDocument({ query:'', locationId:'', tracking:'all', status:'active' }, active);
+assert.match(reportHtml, /Inventario actual[\s\S]*Criterios del informe[\s\S]*Herramientas individuales[\s\S]*Materiales por cantidad/);
+assert.ok(reportHtml.includes('Almacén') && reportHtml.includes('Obra Norte'), 'El informe debe imprimir el desglose por nombre de localización.');
+assert.ok(reportHtml.includes('8 uds.'), 'El informe debe mostrar el total por unidad.');
+assert.ok(reportHtml.includes('Sin existencias'), 'El informe debe identificar materiales sin saldo.');
+assert.ok(reportHtml.includes('Preparado por') && reportHtml.includes('Revisado / recibido'), 'El informe formal debe incluir espacios de firma.');
+console.log('PASS: informe de inventario imprimible, filtros independientes y desglose de stock por localización con total.');

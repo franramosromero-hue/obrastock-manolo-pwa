@@ -1,6 +1,12 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # Registro de cambios de ObraStock PWA
 
+## 0.4.18 · 9 de diciembre de 2026
+
+- Añadido en **Inventario** el botón **Generar informe**, que abre filtros independientes de búsqueda, localización, tipo de control y estado, sincroniza una vista previa del estado actual y permite imprimir o guardar como PDF desde el navegador.
+- El informe formal incluye fecha de emisión, criterios aplicados, resumen, herramientas individuales con ubicación/estado/responsable/fechas, y materiales por cantidad desglosados por localización con su total dentro de los filtros elegidos. Añade espacios para firmas y numeración de página; usa una composición A4 horizontal.
+- La operación es de solo lectura: no modifica el XLSX ni cambia el esquema 1.2. Se añade cobertura de pruebas para filtros independientes, desgloses y totales por unidad/localización, impresión y estructura del informe.
+
 ## 0.4.17 · 9 de diciembre de 2026
 
 - En **Clientes**, las fichas inactivas ahora ofrecen **Eliminar** además de Reactivar. Un cliente activo debe desactivarse primero; la interfaz confirma la operación y el almacenamiento también la bloquea si sigue activo.

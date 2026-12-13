@@ -644,6 +644,7 @@ function renderDashboard() {
 
 function renderInventory() {
   const actions = `<button class="button button-quiet" data-action="export-csv" type="button"><svg viewBox="0 0 24 24"><path d="M12 3v11m0 0 4-4m-4 4-4-4"/><path d="M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>Exportar CSV</button>
+    <button class="button button-secondary" data-action="inventory-report" type="button">▤ Generar informe</button>
     <button class="button button-secondary" data-action="create-quantity" type="button">＋ Artículo por cantidad</button>
     <button class="button button-primary" data-action="create-individual" type="button">＋ Nueva herramienta</button>`;
   return `${header(...PAGE_INFO.inventory, actions)}
@@ -1651,6 +1652,180 @@ async function copyTextToClipboard(text) {
   textarea.remove();
   if (!copied) throw new Error('No se pudo copiar automáticamente. Selecciona el enlace y cópialo manualmente.');
 }
+function selectInventoryReportTools(tools, filters = {}) {
+  const query = normalize(filters.query || '');
+  const locationId = String(filters.locationId || '');
+  const tracking = filters.tracking || 'all';
+  const status = filters.status || 'active';
+  return (tools || []).filter(tool => {
+    const matchesText = !query || normalize([tool.code,tool.name,tool.category,tool.brand,tool.model,tool.serial].join(' ')).includes(query);
+    const matchesLocation = !locationId || (tool.tracking_type === 'individual'
+      ? String(tool.current_location_id ?? '') === locationId
+      : Number((tool.stock_by_location || {})[locationId] || 0) > 0);
+    const matchesTracking = tracking === 'all' || tool.tracking_type === tracking;
+    const matchesStatus = status === 'all' || (status === 'active' ? !!tool.active : !tool.active);
+    return matchesText && matchesLocation && matchesTracking && matchesStatus;
+  });
+}
+function inventoryReportStockRows(tool, locationId = '', locations = []) {
+  const locationById = new Map((locations || []).map(location => [String(location.id), location]));
+  const entries = Object.entries(tool.stock_by_location || {})
+    .filter(([id, quantity]) => Number(quantity) > 0 && (!locationId || String(id) === String(locationId)))
+    .map(([id, quantity]) => ({
+      locationId:String(id), locationName:locationById.get(String(id))?.name || 'Localización archivada', quantity:Number(quantity),
+    }))
+    .sort((a, b) => String(a.locationName).localeCompare(String(b.locationName), 'es'));
+  return entries.length ? entries : [{ locationId:'', locationName:'Sin existencias', quantity:0 }];
+}
+function buildInventoryReportModel(tools, filters, locations) {
+  const selected = selectInventoryReportTools(tools, filters).sort((a, b) => normalize(a.name).localeCompare(normalize(b.name), 'es') || String(a.code || '').localeCompare(String(b.code || ''), 'es'));
+  const individualTools = selected.filter(tool => tool.tracking_type === 'individual');
+  const quantityItems = selected.filter(tool => tool.tracking_type === 'cantidad').map(tool => {
+    const rows = inventoryReportStockRows(tool, filters.locationId, locations);
+    const total = rows.reduce((sum, row) => sum + Number(row.quantity || 0), 0);
+    return { tool, rows, total };
+  });
+  const totalsByUnit = new Map();
+  quantityItems.forEach(item => {
+    if (item.total <= 0) return;
+    const unit = item.tool.unit || 'unidades';
+    totalsByUnit.set(unit, (totalsByUnit.get(unit) || 0) + item.total);
+  });
+  return { tools:selected, individualTools, quantityItems, totalsByUnit:[...totalsByUnit] };
+}
+function inventoryReportStatus(tool) {
+  if (!tool.active) return `Inactiva${tool.deactivated_at ? ` · ${formatDate(tool.deactivated_at)}` : ''}`;
+  if (tool.expired) return 'Caducada';
+  if (tool.low_stock) return 'Stock bajo';
+  return 'Activa';
+}
+function renderInventoryReportDocument(filters, model) {
+  const issued = new Intl.DateTimeFormat('es-ES', { dateStyle:'long', timeStyle:'short' }).format(new Date());
+  const location = filters.locationId ? state.locations.find(item => String(item.id) === String(filters.locationId))?.name || 'Localización archivada' : 'Todas las localizaciones';
+  const trackingLabel = filters.tracking === 'individual' ? 'Herramientas individuales' : filters.tracking === 'cantidad' ? 'Materiales por cantidad' : 'Todos los controles';
+  const statusLabel = filters.status === 'inactive' ? 'Inactivos' : filters.status === 'all' ? 'Todos los estados' : 'Activos';
+  const queryLabel = String(filters.query || '').trim() || 'Sin filtro de texto';
+  const filterList = [
+    `<li><strong>Búsqueda:</strong> ${escapeHtml(queryLabel)}</li>`,
+    `<li><strong>Localización:</strong> ${escapeHtml(location)}</li>`,
+    `<li><strong>Control:</strong> ${escapeHtml(trackingLabel)}</li>`,
+    `<li><strong>Estado:</strong> ${escapeHtml(statusLabel)}</li>`,
+  ].join('');
+  const stockTotals = model.totalsByUnit.length
+    ? model.totalsByUnit.map(([unit, quantity]) => `${formatNumber(quantity)} ${escapeHtml(unit)}`).join(' · ')
+    : 'Sin existencias registradas';
+  const individualRows = model.individualTools.length ? model.individualTools.map(tool => {
+    const details = [tool.brand, tool.model].filter(Boolean).join(' · ');
+    return `<tr>
+      <td class="report-code">${escapeHtml(tool.code || '—')}</td>
+      <td><strong>${escapeHtml(tool.name || 'Sin nombre')}</strong><small>${escapeHtml(tool.category || 'Sin categoría')}</small></td>
+      <td>${details ? escapeHtml(details) : '—'}${tool.serial ? `<small>Serie · ${escapeHtml(tool.serial)}</small>` : ''}</td>
+      <td>${escapeHtml(tool.current_location_name || 'Sin ubicación')}</td>
+      <td>${escapeHtml(inventoryReportStatus(tool))}</td>
+      <td>${escapeHtml(tool.responsible || '—')}</td>
+      <td>${tool.due_date ? escapeHtml(formatDate(tool.due_date)) : '—'}</td>
+      <td>${tool.expiry_date ? escapeHtml(formatDate(tool.expiry_date)) : '—'}</td>
+    </tr>`;
+  }).join('') : `<tr><td colspan="8" class="report-empty-row">No hay herramientas individuales que coincidan con estos filtros.</td></tr>`;
+  const quantityGroups = model.quantityItems.length ? model.quantityItems.map(item => {
+    const span = item.rows.length;
+    const unit = item.tool.unit || 'unidades';
+    return `<tbody class="report-stock-group">${item.rows.map((row, index) => `<tr>
+      ${index === 0 ? `<td rowspan="${span}" class="report-stock-material"><strong>${escapeHtml(item.tool.name || 'Sin nombre')}</strong><small>${escapeHtml(item.tool.category || 'Sin categoría')}</small></td><td rowspan="${span}">${escapeHtml(unit)}</td>` : ''}
+      <td>${escapeHtml(row.locationName)}</td><td class="report-number">${formatNumber(row.quantity)}</td>
+      ${index === 0 ? `<td rowspan="${span}" class="report-stock-total"><strong>${formatNumber(item.total)} ${escapeHtml(unit)}</strong></td><td rowspan="${span}">${escapeHtml(inventoryReportStatus(item.tool))}</td>` : ''}
+    </tr>`).join('')}</tbody>`;
+  }).join('') : `<tbody><tr><td colspan="6" class="report-empty-row">No hay materiales por cantidad que coincidan con estos filtros.</td></tr></tbody>`;
+  return `<article class="inventory-report-document">
+    <header class="inventory-report-header">
+      <div class="inventory-report-brand"><span class="inventory-report-mark" aria-hidden="true">O</span><div><strong>OBRASTOCK</strong><small>Control de herramientas</small></div></div>
+      <div class="inventory-report-heading"><p>INFORME DE GESTIÓN</p><h1>Inventario actual</h1><span>Generado el ${escapeHtml(issued)}</span></div>
+    </header>
+    <section class="inventory-report-filter-summary"><h2>Criterios del informe</h2><ul>${filterList}</ul></section>
+    <section class="inventory-report-summary" aria-label="Resumen">
+      <div><span>Registros incluidos</span><strong>${formatNumber(model.tools.length)}</strong></div>
+      <div><span>Herramientas individuales</span><strong>${formatNumber(model.individualTools.length)}</strong></div>
+      <div><span>Materiales por cantidad</span><strong>${formatNumber(model.quantityItems.length)}</strong></div>
+      <div><span>Existencias totales por unidad</span><strong>${stockTotals}</strong></div>
+    </section>
+    <p class="inventory-report-note">Este informe refleja el estado actual al generarlo. En materiales por cantidad, el desglose y el total respetan la localización seleccionada.</p>
+    <section class="inventory-report-section"><h2>Herramientas individuales</h2><table class="inventory-report-table"><thead><tr><th>Código</th><th>Herramienta / categoría</th><th>Marca, modelo y serie</th><th>Localización</th><th>Estado</th><th>Responsable</th><th>Devolución</th><th>Caducidad</th></tr></thead><tbody>${individualRows}</tbody></table></section>
+    <section class="inventory-report-section"><h2>Materiales por cantidad</h2><table class="inventory-report-table inventory-report-quantity-table"><thead><tr><th>Material / categoría</th><th>Unidad</th><th>Localización</th><th>Stock en lugar</th><th>Total del material</th><th>Estado</th></tr></thead>${quantityGroups}</table></section>
+    <footer class="inventory-report-signatures"><div><span>Preparado por</span><i></i></div><div><span>Revisado / recibido</span><i></i></div></footer>
+    <div class="inventory-report-footnote">ObraStock · Informe de situación actual del inventario</div>
+  </article>`;
+}
+function openInventoryReportModal() {
+  const locations = sortLocationsForDisplay(state.locations || []);
+  const locationOptionsMarkup = locations.map(location => `<option value="${location.id}">${escapeHtml(location.name)}${location.active ? '' : ' · Inactiva'}</option>`).join('');
+  const body = `<div class="inventory-report-setup">
+    <div class="callout inventory-report-callout"><strong>Informe imprimible</strong><span>Se generará una vista previa del inventario actual con filtros propios de este informe. No modifica el libro ni utiliza los filtros de la pantalla de Inventario.</span></div>
+    <div id="inventoryReportFilters" class="form-grid inventory-report-filters">
+      <div class="form-field full"><label for="inventoryReportQuery">Buscar por código, nombre, categoría, marca, modelo o serie</label><input id="inventoryReportQuery" type="search" placeholder="Deja vacío para incluir todos" autocomplete="off"></div>
+      <div class="form-field"><label for="inventoryReportLocation">Localización</label><select id="inventoryReportLocation"><option value="">Todas las localizaciones</option>${locationOptionsMarkup}</select></div>
+      <div class="form-field"><label for="inventoryReportTracking">Tipo de control</label><select id="inventoryReportTracking"><option value="all">Todos los controles</option><option value="individual">Herramientas individuales</option><option value="cantidad">Materiales por cantidad</option></select></div>
+      <div class="form-field"><label for="inventoryReportStatus">Estado</label><select id="inventoryReportStatus"><option value="active">Activos</option><option value="inactive">Inactivos</option><option value="all">Todos los estados</option></select></div>
+    </div>
+    <section class="inventory-report-preview-shell"><div class="inventory-report-preview-heading"><strong>Vista previa</strong><span id="inventoryReportPreviewHint">Elige los criterios y genera la vista previa.</span></div><div id="inventoryReportPreview" class="inventory-report-preview"><div class="inventory-report-preview-empty">El informe aparecerá aquí antes de imprimirlo.</div></div></section>
+  </div>`;
+  const footerActions = `<button class="button button-secondary" data-action="build-inventory-report" type="button">Generar vista previa</button><button id="printInventoryReportBtn" class="button button-primary" data-action="print-inventory-report" type="button" disabled aria-disabled="true">Imprimir / Guardar PDF</button>`;
+  $('#inventoryReportPrintRoot').innerHTML = '';
+  openModal({ title:'Generar informe de inventario', description:'Prepara una fotografía actual del inventario para imprimir o guardar como PDF.', body, wide:true, footerActions });
+}
+function invalidateInventoryReportPreview() {
+  const preview = $('#inventoryReportPreview', $('#modalRoot'));
+  if (!preview || preview.dataset.ready !== 'true') return;
+  preview.dataset.ready = 'false';
+  preview.innerHTML = '<div class="inventory-report-preview-empty">Los criterios han cambiado. Genera de nuevo la vista previa antes de imprimir.</div>';
+  $('#inventoryReportPreviewHint').textContent = 'Vista previa pendiente de actualizar.';
+  $('#inventoryReportPrintRoot').innerHTML = '';
+  const printButton = $('#printInventoryReportBtn');
+  if (printButton) { printButton.disabled = true; printButton.setAttribute('aria-disabled', 'true'); }
+}
+async function generateInventoryReportPreview() {
+  const preview = $('#inventoryReportPreview', $('#modalRoot'));
+  if (!preview) return;
+  const buildButton = $('[data-action="build-inventory-report"]', $('#modalRoot'));
+  const printButton = $('#printInventoryReportBtn');
+  if (buildButton) { buildButton.disabled = true; buildButton.textContent = 'Sincronizando…'; }
+  if (printButton) { printButton.disabled = true; printButton.setAttribute('aria-disabled', 'true'); }
+  preview.dataset.ready = 'false';
+  preview.innerHTML = '<div class="inventory-report-preview-empty"><span class="spinner"></span> Sincronizando los datos para preparar el informe…</div>';
+  try {
+    await loadState({ silent:true });
+    if ($('#inventoryReportPreview', $('#modalRoot')) !== preview) return;
+    if (!workbookLoaded) throw new Error(loadError || 'No se pudo sincronizar el libro para generar el informe.');
+    const filters = {
+      query:$('#inventoryReportQuery', $('#modalRoot'))?.value || '',
+      locationId:$('#inventoryReportLocation', $('#modalRoot'))?.value || '',
+      tracking:$('#inventoryReportTracking', $('#modalRoot'))?.value || 'all',
+      status:$('#inventoryReportStatus', $('#modalRoot'))?.value || 'active',
+    };
+    const model = buildInventoryReportModel(state.tools || [], filters, state.locations || []);
+    const markup = renderInventoryReportDocument(filters, model);
+    preview.innerHTML = markup;
+    preview.dataset.ready = 'true';
+    $('#inventoryReportPreviewHint').textContent = `${formatNumber(model.tools.length)} registros · ${filters.status === 'active' ? 'activos' : filters.status === 'inactive' ? 'inactivos' : 'todos los estados'}`;
+    $('#inventoryReportPrintRoot').innerHTML = markup;
+    if (printButton) { printButton.disabled = false; printButton.setAttribute('aria-disabled', 'false'); }
+  } catch (error) {
+    if ($('#inventoryReportPreview', $('#modalRoot')) !== preview) return;
+    preview.dataset.ready = 'false';
+    preview.innerHTML = `<div class="inventory-report-preview-error">${escapeHtml(error.message || 'No se pudo generar el informe.')}</div>`;
+    $('#inventoryReportPreviewHint').textContent = 'No se pudo preparar la vista previa.';
+    $('#inventoryReportPrintRoot').innerHTML = '';
+    toast(error.message || 'No se pudo generar el informe.', 'error');
+  } finally {
+    if (buildButton) { buildButton.disabled = false; buildButton.textContent = 'Generar vista previa'; }
+  }
+}
+function printInventoryReport() {
+  if (!$('#inventoryReportPrintRoot .inventory-report-document')) {
+    toast('Genera una vista previa antes de imprimir el informe.', 'error');
+    return;
+  }
+  window.print();
+}
 function exportInventoryCsv() {
   const rows = [['Código interno','Nombre','Categoría','Control','Marca','Modelo','Nº serie','Localización','Cantidad','Unidad','Activo','Fecha fabricación','Fecha compra','Fecha caducidad','Aviso caducidad','Responsable','Devolución prevista','Observaciones']];
   state.tools.forEach(tool => {
@@ -1704,6 +1879,9 @@ async function handleAction(action, id) {
     case 'deactivate-tool': openDeactivateTool(id); break;
     case 'reactivate-tool': openReactivateTool(id); break;
     case 'delete-tool': await deleteInactiveTool(id); break;
+    case 'inventory-report': openInventoryReportModal(); break;
+    case 'build-inventory-report': await generateInventoryReportPreview(); break;
+    case 'print-inventory-report': printInventoryReport(); break;
     case 'export-csv': exportInventoryCsv(); break;
     case 'export-movements': exportMovementsCsv(); break;
     case 'go-locations': showPage('locations'); break;
@@ -1863,6 +2041,10 @@ $('#modalRoot').addEventListener('input', event => {
     const rows = $('#locationClientRows');
     if (rows) rows.innerHTML = renderLocationClientRows(event.target.value, $('#locationClientId')?.value || '');
   }
+  if (event.target.closest?.('#inventoryReportFilters')) invalidateInventoryReportPreview();
+});
+$('#modalRoot').addEventListener('change', event => {
+  if (event.target.closest?.('#inventoryReportFilters')) invalidateInventoryReportPreview();
 });
 $('#modalRoot').addEventListener('pointerdown', event => {
   const row = event.target.closest('[data-location-client-choice]');
