@@ -82,7 +82,7 @@ const { selectInventoryReportTools, inventoryReportStockRows, buildInventoryRepo
 assert.equal(normalizeInventoryReportFilters({ orientation:'portrait' }).orientation, 'portrait', 'La orientación elegida debe mantenerse en los filtros normalizados.');
 assert.equal(normalizeInventoryReportFilters({ orientation:'invalid' }).orientation, 'landscape', 'La orientación predeterminada o inválida debe conservar el formato horizontal.');
 const tools = [
-  { id:1, code:'H-01', name:'Martillo', category:'Manuales', tracking_type:'individual', active:true, current_location_id:10 },
+  { id:1, code:'H-01', name:'Martillo', category:'Manuales', brand:'Bosch', model:'GBH', serial:'Serie-H01', tracking_type:'individual', active:true, current_location_id:10, current_location_name:'Almacén', responsible:'Luis', due_date:'2026-12-12', expiry_date:'2027-12-01' },
   { id:2, code:'H-02', name:'Taladro', category:'Eléctrica', tracking_type:'individual', active:false, current_location_id:null },
   { id:3, code:'', name:'Tornillos', category:'Fijación', tracking_type:'cantidad', active:true, unit:'uds.', stock_by_location:{ '10':5, '20':3 } },
   { id:4, code:'', name:'Pintura', category:'Acabados', tracking_type:'cantidad', active:false, unit:'litros', stock_by_location:{ '10':2 } },
@@ -119,7 +119,9 @@ const portraitHtml = renderInventoryReportDocument({ query:'', locationId:'', tr
 assert.ok(portraitHtml.includes('report-page-portrait') && portraitHtml.includes('Orientación:</strong> Vertical (A4)'), 'El informe debe reflejar la orientación A4 vertical elegida.');
 const compactHtml = renderInventoryReportDocument({ query:'', locationId:'', tracking:'all', status:'active', mode:'compact' }, active);
 assert.match(compactHtml, /report-compact[\s\S]*RESUMEN COMPACTO[\s\S]*Formato:<\/strong> Compacto/);
-assert.ok(!compactHtml.includes('<section class="inventory-report-section"><h2>Herramientas individuales</h2>'), 'El formato compacto debe omitir el listado detallado de herramientas individuales.');
-assert.ok(compactHtml.includes('Materiales por cantidad') && compactHtml.includes('Almacén') && compactHtml.includes('Obra Norte') && compactHtml.includes('8 uds.'), 'El formato compacto debe conservar materiales por lugar y sus totales.');
+assert.match(compactHtml, /Herramientas individuales · resumen[\s\S]*<th>Código<\/th><th>Herramienta<\/th><th>Localización<\/th><th>Estado<\/th>/, 'El formato compacto debe listar las herramientas individuales con las columnas breves acordadas.');
+assert.ok(compactHtml.includes('H-01') && compactHtml.includes('Martillo') && compactHtml.includes('Almacén') && compactHtml.includes('Activa'), 'El formato compacto debe conservar código, nombre, localización y estado de cada herramienta.');
+assert.ok(!compactHtml.includes('Bosch') && !compactHtml.includes('GBH') && !compactHtml.includes('Serie-H01') && !compactHtml.includes('Luis') && !compactHtml.includes('2026-12-12') && !compactHtml.includes('2027-12-01'), 'El formato compacto debe omitir los detalles ampliados de las herramientas individuales.');
+assert.ok(compactHtml.includes('Materiales por cantidad') && compactHtml.includes('Obra Norte') && compactHtml.includes('8 uds.'), 'El formato compacto debe conservar materiales por lugar y sus totales.');
 assert.ok(compactHtml.includes('Preparado por') && compactHtml.includes('Revisado / recibido'), 'El resumen compacto conserva los espacios de firma.');
-console.log('PASS: informe formal y compacto, orientación A4 vertical/horizontal, filtros, stock por localización, contraste y vista previa adaptable.');
+console.log('PASS: informe formal y compacto con listado individual breve, orientación A4 vertical/horizontal, filtros, stock por localización y vista previa adaptable.');

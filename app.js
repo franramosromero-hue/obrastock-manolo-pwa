@@ -1734,7 +1734,15 @@ function renderInventoryReportDocument(filters, model) {
       <td>${tool.expiry_date ? escapeHtml(formatDate(tool.expiry_date)) : '—'}</td>
     </tr>`;
   }).join('') : `<tr><td colspan="8" class="report-empty-row">No hay herramientas individuales que coincidan con estos filtros.</td></tr>`;
-  const individualSection = compact ? '' : `<section class="inventory-report-section"><h2>Herramientas individuales</h2><table class="inventory-report-table"><thead><tr><th>Código</th><th>Herramienta / categoría</th><th>Marca, modelo y serie</th><th>Localización</th><th>Estado</th><th>Responsable</th><th>Devolución</th><th>Caducidad</th></tr></thead><tbody>${individualRows}</tbody></table></section>`;
+  const individualCompactRows = model.individualTools.length ? model.individualTools.map(tool => `<tr>
+    <td class="report-code">${escapeHtml(tool.code || '—')}</td>
+    <td><strong>${escapeHtml(tool.name || 'Sin nombre')}</strong></td>
+    <td>${escapeHtml(tool.current_location_name || 'Sin ubicación')}</td>
+    <td>${escapeHtml(inventoryReportStatus(tool))}</td>
+  </tr>`).join('') : `<tr><td colspan="4" class="report-empty-row">No hay herramientas individuales que coincidan con estos filtros.</td></tr>`;
+  const individualCompactSection = `<section class="inventory-report-section"><h2>Herramientas individuales · resumen</h2><table class="inventory-report-table inventory-report-individual-compact-table"><thead><tr><th>Código</th><th>Herramienta</th><th>Localización</th><th>Estado</th></tr></thead><tbody>${individualCompactRows}</tbody></table></section>`;
+  const individualDetailedSection = `<section class="inventory-report-section"><h2>Herramientas individuales</h2><table class="inventory-report-table"><thead><tr><th>Código</th><th>Herramienta / categoría</th><th>Marca, modelo y serie</th><th>Localización</th><th>Estado</th><th>Responsable</th><th>Devolución</th><th>Caducidad</th></tr></thead><tbody>${individualRows}</tbody></table></section>`;
+  const individualSection = compact ? individualCompactSection : individualDetailedSection;
   const quantityGroups = model.quantityItems.length ? model.quantityItems.map(item => {
     const span = item.rows.length;
     const unit = item.tool.unit || 'unidades';
@@ -1756,7 +1764,7 @@ function renderInventoryReportDocument(filters, model) {
       <div><span>Materiales por cantidad</span><strong>${formatNumber(model.quantityItems.length)}</strong></div>
       <div><span>Existencias totales por unidad</span><strong>${stockTotals}</strong></div>
     </section>
-    <p class="inventory-report-note">${compact ? 'Resumen compacto: omite el detalle de cada herramienta individual y conserva los materiales por cantidad desglosados por localización con sus totales.' : 'Este informe refleja el estado actual al generarlo. En materiales por cantidad, el desglose y el total respetan la localización seleccionada.'}</p>
+    <p class="inventory-report-note">${compact ? 'Resumen compacto: lista las herramientas individuales con código, nombre, localización y estado; omite marca, modelo, serie, responsable y fechas. Conserva los materiales por cantidad desglosados por localización con sus totales.' : 'Este informe refleja el estado actual al generarlo. En materiales por cantidad, el desglose y el total respetan la localización seleccionada.'}</p>
     ${individualSection}
     <section class="inventory-report-section"><h2>Materiales por cantidad</h2><table class="inventory-report-table inventory-report-quantity-table"><thead><tr><th>Material / categoría</th><th>Unidad</th><th>Localización</th><th>Stock en lugar</th><th>Total del material</th><th>Estado</th></tr></thead>${quantityGroups}</table></section>
     <footer class="inventory-report-signatures"><div><span>Preparado por</span><i></i></div><div><span>Revisado / recibido</span><i></i></div></footer>
@@ -1799,7 +1807,7 @@ function openInventoryReportModal(filters = inventoryReportFilterDraft) {
       <div class="form-field"><label for="inventoryReportStatus">Estado</label><select id="inventoryReportStatus"><option value="active" ${selected.status === 'active' ? 'selected' : ''}>Activos</option><option value="inactive" ${selected.status === 'inactive' ? 'selected' : ''}>Inactivos</option><option value="all" ${selected.status === 'all' ? 'selected' : ''}>Todos los estados</option></select></div>
       <div class="form-field full"><fieldset class="inventory-report-format-fieldset"><legend>Formato del informe</legend><div class="inventory-report-format-options">
         <label class="inventory-report-format-option"><input type="radio" name="inventoryReportMode" value="formal" ${selected.mode === 'formal' ? 'checked' : ''}><span><strong>Formal y completo</strong><small>Incluye el detalle de las herramientas individuales y los materiales desglosados por localización.</small></span></label>
-        <label class="inventory-report-format-option"><input type="radio" name="inventoryReportMode" value="compact" ${selected.mode === 'compact' ? 'checked' : ''}><span><strong>Compacto</strong><small>Omite el detalle individual; mantiene el resumen, los materiales por localización y sus totales.</small></span></label>
+        <label class="inventory-report-format-option"><input type="radio" name="inventoryReportMode" value="compact" ${selected.mode === 'compact' ? 'checked' : ''}><span><strong>Compacto</strong><small>Lista código, nombre, localización y estado de cada herramienta; omite detalles ampliados y conserva materiales por localización con sus totales.</small></span></label>
       </div></fieldset></div>
       <div class="form-field full"><fieldset class="inventory-report-format-fieldset"><legend>Orientación de las páginas</legend><div class="inventory-report-format-options">
         <label class="inventory-report-format-option"><input type="radio" name="inventoryReportOrientation" value="portrait" ${selected.orientation === 'portrait' ? 'checked' : ''}><span><strong>Vertical</strong><small>A4 en formato vertical; puede ocupar más páginas.</small></span></label>

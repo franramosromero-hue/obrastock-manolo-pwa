@@ -1,6 +1,12 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # Registro de cambios de ObraStock PWA
 
+## 0.4.23 · 9 de diciembre de 2026
+
+- Ajustado el modo **Compacto**: ahora también lista cada herramienta individual en una fila breve con código, nombre, localización y estado. Omite marca/modelo/serie, responsable y fechas, y mantiene los materiales por localización con sus totales.
+- El cambio aclara el contenido compacto sin alterar el modo **Formal y completo** ni los filtros elegidos.
+- No cambia el esquema XLSX 1.2 ni modifica Dropbox o los datos.
+
 ## 0.4.22 · 9 de diciembre de 2026
 
 - Añadida la opción para generar el informe en páginas A4 **Vertical** o **Horizontal**. La orientación predeterminada sigue siendo horizontal; la elección se conserva al volver a los filtros y se aplica a la vista previa y al PDF/impresión.
