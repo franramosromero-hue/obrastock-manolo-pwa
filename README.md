@@ -1,8 +1,8 @@
-# ObraStock PWA 0.4.18
+# ObraStock PWA 0.4.19
 
 Aplicación estática e instalable para inventario de herramientas, clientes y localizaciones. Cada instalación se ejecuta por separado en el iPad y el Mac; ambas se conectan directamente a Dropbox y comparten el libro XLSX y los adjuntos. No requiere mantener el Mac como servidor.
 
-La versión 0.4.18 añade un informe imprimible del inventario actual, con filtros independientes de la pantalla principal y salida preparada para imprimir o guardar como PDF. Desglosa los materiales por localización y muestra sus totales. También mantiene las funciones de la 0.4.17 para eliminar clientes inactivos sin borrar las localizaciones ni su historial. La generación del informe solo lee los datos cargados; no cambia el esquema XLSX 1.2 ni modifica el libro. Consulta [`CHANGELOG.md`](CHANGELOG.md) para el detalle.
+La versión 0.4.19 refuerza las actualizaciones de la PWA instalada: versiona los recursos, solicita una comprobación del service worker al abrir y recarga la interfaz cuando el nuevo controlador toma el control. La precarga evita reutilizar respuestas HTTP antiguas y mantiene intactos el XLSX y los datos de Dropbox. Conserva el informe imprimible de inventario incorporado en 0.4.18, con filtros independientes, desglose por localización y totales. Consulta [`CHANGELOG.md`](CHANGELOG.md) para el detalle.
 
 - **Datos de la cuenta:** Dropbox, dentro de la carpeta privada de la aplicación. El código publicado no incluye datos, adjuntos, tokens ni App Key.
 - **Compatibilidad:** requiere HTTPS para OAuth y para instalar la PWA.

@@ -1,6 +1,12 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # Registro de cambios de ObraStock PWA
 
+## 0.4.19 · 9 de diciembre de 2026
+
+- Corregida la transición de actualización de la PWA instalada: comprueba el service worker al arrancar, salta la caché HTTP para el propio script y recarga la interfaz una vez que el nuevo controlador toma el control (sin interrumpir la carga inicial).
+- Versionadas las URL de los recursos estáticos y precargados con una solicitud que evita respuestas HTTP antiguas; la nueva caché solo se activa tras descargar el shell completo y elimina únicamente las cachés anteriores de ObraStock.
+- Añadidas pruebas para el versionado y la recarga al actualizar. No cambia el XLSX 1.2 ni modifica los datos, la autorización o los ajustes locales.
+
 ## 0.4.18 · 9 de diciembre de 2026
 
 - Añadido en **Inventario** el botón **Generar informe**, que abre filtros independientes de búsqueda, localización, tipo de control y estado, sincroniza una vista previa del estado actual y permite imprimir o guardar como PDF desde el navegador.

@@ -8,23 +8,28 @@ const vm = require('node:vm');
   let releaseCacheOpen;
   let cacheOpenRequested = false;
   let cacheContent = '';
+  let installRequests = [];
+  let openCount = 0;
   const cache = {
+    async addAll(requests) { installRequests = requests; },
     async put(_request, response) { cacheContent = await response.text(); },
   };
   const deletedCaches = [];
   const caches = {
     open() {
+      if (openCount++ === 0) return Promise.resolve(cache);
       cacheOpenRequested = true;
       return new Promise(resolve => { releaseCacheOpen = () => resolve(cache); });
     },
     async match() { return null; },
-    async keys() { return ['obrastock-pwa-v0.4.17', 'otra-aplicacion-cache']; },
+    async keys() { return ['obrastock-pwa-v0.4.18', 'otra-aplicacion-cache']; },
     async delete(name) { deletedCaches.push(name); return true; },
   };
+  let skippedWaiting = false;
   const self = {
     location:{ href:'https://example.test/obrastock/sw.js', origin:'https://example.test' },
     addEventListener(type, listener) { listeners.set(type, listener); },
-    skipWaiting:async () => {},
+    async skipWaiting() { skippedWaiting = true; },
     clients:{ claim:async () => {} },
   };
   const networkResponse = new Response('fresh app asset', { status:200 });
@@ -32,20 +37,28 @@ const vm = require('node:vm');
   const originalClone = networkResponse.clone.bind(networkResponse);
   networkResponse.clone = () => { cloneCalls++; return originalClone(); };
   const sandbox = {
-    self, caches, URL, Response,
+    self, caches, URL, Request, Response,
     fetch:async () => networkResponse,
   };
   vm.runInNewContext(fs.readFileSync(require.resolve('../sw.js'),'utf8'), sandbox, { filename:'sw.js' });
 
+  let installPromise;
+  listeners.get('install')({ waitUntil(promise) { installPromise = Promise.resolve(promise); } });
+  await installPromise;
+  assert.equal(skippedWaiting, true, 'La nueva versión debe solicitar activación inmediata.');
+  assert.ok(installRequests.length > 0 && installRequests.every(request => request.cache === 'reload'), 'La instalación debe descargar todos los recursos saltándose la caché HTTP.');
+  assert.ok(installRequests.some(request => request.url === 'https://example.test/obrastock/app.js?v=0.4.19'), 'La caché debe incluir la URL versionada de app.js.');
+  assert.ok(installRequests.some(request => request.url === 'https://example.test/obrastock/style.css?v=0.4.19'), 'La caché debe incluir la URL versionada de style.css.');
+
   let activationPromise;
   listeners.get('activate')({ waitUntil(promise) { activationPromise = Promise.resolve(promise); } });
   await activationPromise;
-  assert.deepEqual(deletedCaches, ['obrastock-pwa-v0.4.17'], 'La activación solo debe borrar cachés antiguas propias de ObraStock, no las de otros sitios.');
+  assert.deepEqual(deletedCaches, ['obrastock-pwa-v0.4.18'], 'La activación solo debe borrar cachés antiguas propias de ObraStock, no las de otros sitios.');
 
   let responsePromise;
   let cacheLifetimePromise;
   const event = {
-    request:new Request('https://example.test/obrastock/app.js'),
+    request:new Request('https://example.test/obrastock/app.js?v=0.4.19'),
     respondWith(promise) { responsePromise = promise; },
     waitUntil(promise) { cacheLifetimePromise = Promise.resolve(promise); },
   };
@@ -61,5 +74,5 @@ const vm = require('node:vm');
   assert.equal(await response.text(), 'fresh app asset', 'La respuesta de red debe seguir entregándose al navegador.');
   await cacheLifetimePromise;
   assert.equal(cacheContent, 'fresh app asset', 'La copia de la respuesta debe guardarse en caché.');
-  console.log('PASS: el service worker clona la respuesta antes de cachearla y la entrega al navegador.');
+  console.log('PASS: el service worker precarga recursos versionados evitando la caché HTTP y clona las respuestas al cachearlas.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

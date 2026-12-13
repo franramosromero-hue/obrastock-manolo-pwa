@@ -2111,7 +2111,38 @@ $('#pageRoot').addEventListener('submit', async event => {
   }
 });
 
+const appServiceWorkerState = { startupComplete:false, reloadPending:false, reloading:false };
+function reloadForServiceWorkerChange() {
+  if (appServiceWorkerState.reloading) return;
+  appServiceWorkerState.reloading = true;
+  window.location.reload();
+}
+function registerObraStockServiceWorker() {
+  if (!('serviceWorker' in navigator) || !window.isSecureContext) return;
+  try {
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!appServiceWorkerState.startupComplete) {
+        appServiceWorkerState.reloadPending = true;
+        return;
+      }
+      reloadForServiceWorkerChange();
+    });
+    navigator.serviceWorker.register('./sw.js', { updateViaCache:'none' })
+      .then(registration => registration.update())
+      .catch(error => console.warn('No se pudo comprobar la actualización de ObraStock.', error));
+  } catch (error) {
+    console.warn('No se pudo registrar la actualización de ObraStock.', error);
+  }
+}
+function finishAppStartup() {
+  appServiceWorkerState.startupComplete = true;
+  if (appServiceWorkerState.reloadPending) {
+    appServiceWorkerState.reloadPending = false;
+    reloadForServiceWorkerChange();
+  }
+}
 async function bootApp() {
+  registerObraStockServiceWorker();
   applyTheme(window.ObraStore.getPrefs().theme);
   updateConnectionStatus();
   try {
@@ -2120,11 +2151,12 @@ async function bootApp() {
     if (window.ObraStore.getPrefs().localPassword && !localUnlocked) { showLocalUnlock(); return; }
     await loadState({ silent:true });
     if (loadError) toast(loadError, 'error');
-    if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('./sw.js').catch(() => {});
   } catch (error) {
     loadError = error.message || 'No se pudo iniciar ObraStock.';
     state = emptyAppState(); hasLoadedState = true; currentPage = 'settings';
     renderPage(); updateConnectionStatus(); toast(loadError, 'error');
+  } finally {
+    finishAppStartup();
   }
 }
 bootApp();

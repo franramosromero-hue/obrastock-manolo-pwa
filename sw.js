@@ -1,17 +1,34 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 const CACHE_PREFIX = 'obrastock-pwa-';
-const CACHE_NAME = `${CACHE_PREFIX}v0.4.18`;
+const APP_VERSION = '0.4.19';
+const CACHE_NAME = `${CACHE_PREFIX}v${APP_VERSION}`;
 const APP_ROOT = new URL('./', self.location.href);
 const APP_FILES = [
-  './', './index.html', './style.css', './settings.css', './app.js', './storage.js', './manifest.webmanifest',
-  './vendor/xlsx.full.min.js', './source.html', './LICENSE', './COPYRIGHT', './icon-192.png', './icon-512.png', './apple-touch-icon.png'
+  './', './index.html',
+  `./style.css?v=${APP_VERSION}`, `./settings.css?v=${APP_VERSION}`,
+  `./app.js?v=${APP_VERSION}`, `./storage.js?v=${APP_VERSION}`,
+  `./vendor/xlsx.full.min.js?v=${APP_VERSION}`,
+  './manifest.webmanifest', './source.html', './LICENSE', './COPYRIGHT',
+  './icon-192.png', './icon-512.png', './apple-touch-icon.png'
 ].map(path => new URL(path, APP_ROOT).href);
 
+function freshAppRequests() {
+  return APP_FILES.map(url => new Request(url, { cache:'reload' }));
+}
+
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(APP_FILES)).then(() => self.skipWaiting()));
+  event.waitUntil(
+    caches.open(CACHE_NAME)
+      .then(cache => cache.addAll(freshAppRequests()))
+      .then(() => self.skipWaiting())
+  );
 });
 self.addEventListener('activate', event => {
-  event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME).map(key => caches.delete(key)))).then(() => self.clients.claim()));
+  event.waitUntil(
+    caches.keys()
+      .then(keys => Promise.all(keys.filter(key => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME).map(key => caches.delete(key))))
+      .then(() => self.clients.claim())
+  );
 });
 self.addEventListener('message', event => {
   if (event.data?.type !== 'OBRASTOCK_REFRESH_CACHE') return;
@@ -21,8 +38,7 @@ self.addEventListener('message', event => {
     try {
       await caches.delete(stagingName);
       const staging = await caches.open(stagingName);
-      const freshRequests = APP_FILES.map(url => new Request(url, { cache:'reload' }));
-      await staging.addAll(freshRequests);
+      await staging.addAll(freshAppRequests());
       const refreshed = await caches.open(CACHE_NAME);
       for (const request of await staging.keys()) {
         const response = await staging.match(request);

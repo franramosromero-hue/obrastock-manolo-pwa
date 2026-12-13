@@ -1,4 +1,4 @@
-# ObraStock PWA 0.4.18 · guía rápida
+# ObraStock PWA 0.4.19 · guía rápida
 
 ## Qué cambia
 
@@ -11,6 +11,7 @@ Esta versión es una **aplicación web instalable e independiente en cada dispos
 - En los formularios de creación y edición de localizaciones puedes buscar un cliente en la tabla y vincularlo; usa doble clic en ordenador o un toque en móvil/tablet. La ficha muestra el nombre y CIF/NIF. La asociación puede cambiarse o quitarse después.
 - **Localizaciones** usa una tabla buscable, ordenada por tipo (Almacén, Taller, Obras y otros). Al hacer doble clic en ordenador o tocar una fila en móvil/tablet, se abre una vista a pantalla completa con el contenido actual sincronizado, sin historial. Desde la tabla puedes editar, desactivar o reactivar; también eliminar una localización inactiva tras confirmar que se borrarán sus movimientos vinculados.
 - En la versión 0.4.14 ya no se muestra el aviso amarillo de revisión de datos de origen en Resumen e Inventario. Las notas de importación se conservan en el libro; solo se oculta el aviso.
+- En 0.4.19, la PWA instalada comprueba el service worker al abrir. Si hay una actualización, la activa y recarga la interfaz cuando termina el arranque. Los recursos del shell llevan versión y se descargan saltándose la caché HTTP para evitar combinar el HTML nuevo con JavaScript anterior.
 - En Configuración, **Limpiar caché de ObraStock y recargar** fuerza una comprobación del service worker y renueva solo la caché propia de la PWA. Requiere Internet; no borra la caché general del navegador, el libro, los adjuntos ni los ajustes locales.
 - En **Inventario**, al filtrar por inactivos, **Eliminar** borra una ficha con confirmación, sus movimientos y referencias de adjuntos. Después de guardar el XLSX, intenta borrar los archivos vinculados en Dropbox; los archivos aún compartidos por otra ficha se conservan.
 - **Configuración → Reiniciar base de datos** exige marcar una casilla y confirmar otra vez. Vacía las filas de las hojas de datos y las notas de importación, y borra todos los archivos dentro de la carpeta de adjuntos configurada, también los no vinculados en el XLSX y los que estén en subcarpetas. Conserva las hojas/encabezados, conexión, preferencias locales y copias existentes. Por seguridad, la ruta de adjuntos no puede ser `/` ni coincidir o solaparse con la del libro o la carpeta de copias. Si la limpieza no se completa, la app lo informa y permite reintentar.
