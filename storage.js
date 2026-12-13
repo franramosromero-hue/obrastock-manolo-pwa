@@ -468,7 +468,7 @@
       complete:scanErrors.length === 0 && failed.length === 0 && (!remaining || remaining.length === 0),
     };
   }
-  async function deleteLinkedAttachmentFiles(paths, remainingAttachments = []) {
+  async function deleteLinkedAttachmentFiles(paths, remainingAttachments = [], expectedFolder = '') {
     const unique = new Map();
     for (const value of paths || []) {
       try {
@@ -487,11 +487,17 @@
       });
     };
     const deleted = [], missing = [], still_referenced = [], failed = [];
-    for (const [key, path] of unique) {
+    for (const [key, rawPath] of unique) {
+      let path = rawPath;
       try {
+        path = normalizeDropboxPath(rawPath);
+        if (expectedFolder && !pathIsStrictlyWithin(path, expectedFolder)) {
+          failed.push({ path, error:`No se borró el archivo «${path}» porque está fuera de la carpeta configurada de adjuntos.` });
+          continue;
+        }
         await syncIfChanged();
         if (isReferenced(path)) { still_referenced.push(path); continue; }
-        const status = await deleteDropboxFileSafely(path, '', async () => {
+        const status = await deleteDropboxFileSafely(path, expectedFolder, async () => {
           await syncIfChanged();
           return !isReferenced(path);
         });
@@ -724,7 +730,7 @@
         expired_count: tools.filter(t => t.expired).length,
       },
       import_notes: notes,
-      server: { version: '0.4.27', database_file: workbookPath.split('/').pop() || 'Modelo_inventario.xlsx' },
+      server: { version: '0.4.28', database_file: workbookPath.split('/').pop() || 'Modelo_inventario.xlsx' },
     };
   }
 
@@ -875,6 +881,21 @@
       ));
       doc.attachments = doc.attachments.filter(a => a !== old);
       return { result: { ok: true, removed_path: old?.dropbox_path || '' }, changed: !!old };
+    }
+    if (action === 'update_review' || action === 'delete_review') {
+      const reviewId = Number(data.attachment_id);
+      if (!Number.isSafeInteger(reviewId) || reviewId <= 0) throw new Error('Selecciona una revisión válida.');
+      const review = doc.attachments.find(item => Number(item.attachment_id) === reviewId && item.kind === 'review');
+      if (!review) throw new Error('La revisión ya no está disponible. Sincroniza el libro y vuelve a abrir la ficha.');
+      if (action === 'update_review') {
+        const performedDate = validateDate(data.performed_date, 'fecha de realización de la revisión');
+        const changed = String(review.performed_date || '') !== performedDate;
+        review.performed_date = performedDate;
+        return { result:{ ok:true, attachment_id:reviewId }, changed };
+      }
+      const removedPath = String(review.dropbox_path || '');
+      doc.attachments = doc.attachments.filter(item => Number(item.attachment_id) !== reviewId || item.kind !== 'review');
+      return { result:{ ok:true, deleted_review_id:reviewId, removed_path:removedPath }, changed:true };
     }
     if (action === 'add_client') {
       const fields = clientInputData(data);
@@ -1359,18 +1380,37 @@
         const removePath = result.result?.removed_path || '';
         try { await saveDocument(working); }
         catch (error) {
-          if (action !== 'update_tool' || error.code !== 'DROPBOX_WORKBOOK_REVISION_CONFLICT' || !error.synced || !documentData) throw error;
-          if (toolFieldsChanged(baseDocument, documentData, data.id)) {
-            const conflict = new Error('Dropbox sincronizó cambios recientes en esta misma ficha. No guardé el formulario para no pisarlos; cierra y vuelve a abrir la ficha, revisa los datos actuales y guarda de nuevo.');
-            conflict.code = 'DROPBOX_WORKBOOK_REVISION_CONFLICT';
-            conflict.synced = true;
-            throw conflict;
-          }
-          const retryDocument = JSON.parse(JSON.stringify(documentData));
-          mutateDoc(retryDocument, action, data);
-          await saveDocument(retryDocument, { skipBackup:error.backupCompleted === true });
+          const canRetryReview = ['update_review', 'delete_review'].includes(action)
+            && error.code === 'DROPBOX_WORKBOOK_REVISION_CONFLICT' && error.synced && documentData;
+          if (canRetryReview) {
+            const reviewId = Number(data.attachment_id);
+            const originalReview = baseDocument.attachments.find(item => Number(item.attachment_id) === reviewId && item.kind === 'review');
+            const latestReview = documentData.attachments.find(item => Number(item.attachment_id) === reviewId && item.kind === 'review');
+            if (!sameReviewEntry(originalReview, latestReview)) {
+              const conflict = new Error('Dropbox sincronizó cambios en esta misma revisión. No guardé la operación para conservarlos; vuelve a abrir la ficha y revisa el dato actual.');
+              conflict.code = 'DROPBOX_WORKBOOK_REVISION_CONFLICT';
+              conflict.synced = true;
+              throw conflict;
+            }
+            const retryDocument = JSON.parse(JSON.stringify(documentData));
+            const retryResult = mutateDoc(retryDocument, action, data);
+            await saveDocument(retryDocument, { skipBackup:error.backupCompleted === true });
+            Object.assign(result, retryResult);
+          } else if (action === 'update_tool' && error.code === 'DROPBOX_WORKBOOK_REVISION_CONFLICT' && error.synced && documentData) {
+            if (toolFieldsChanged(baseDocument, documentData, data.id)) {
+              const conflict = new Error('Dropbox sincronizó cambios recientes en esta misma ficha. No guardé el formulario para no pisarlos; cierra y vuelve a abrir la ficha, revisa los datos actuales y guarda de nuevo.');
+              conflict.code = 'DROPBOX_WORKBOOK_REVISION_CONFLICT';
+              conflict.synced = true;
+              throw conflict;
+            }
+            const retryDocument = JSON.parse(JSON.stringify(documentData));
+            mutateDoc(retryDocument, action, data);
+            await saveDocument(retryDocument, { skipBackup:error.backupCompleted === true });
+          } else throw error;
         }
-        if (removePath) await discardUnlinkedAttachment(removePath);
+        if (action === 'delete_review' && removePath) {
+          result.result.file_cleanup = await deleteLinkedAttachmentFiles([removePath], documentData.attachments, prefs.attachmentsPath);
+        } else if (removePath) await discardUnlinkedAttachment(removePath);
         if (action === 'delete_tool') {
           result.result.file_cleanup = await deleteLinkedAttachmentFiles(result.result.attachment_paths, documentData.attachments);
         }
@@ -1408,17 +1448,37 @@
       && String(a.kind || '') === String(b.kind || '')
       && Number(a.slot || 0) === Number(b.slot || 0);
   }
+  function sameReviewEntry(a, b) {
+    if (!a || !b) return a === b;
+    return Number(a.attachment_id) === Number(b.attachment_id)
+      && Number(a.tool_id) === Number(b.tool_id)
+      && String(a.kind || '') === String(b.kind || '')
+      && Number(a.slot || 0) === Number(b.slot || 0)
+      && String(a.dropbox_path || '') === String(b.dropbox_path || '')
+      && String(a.name || '') === String(b.name || '')
+      && String(a.mime_type || '') === String(b.mime_type || '')
+      && Number(a.size_bytes || 0) === Number(b.size_bytes || 0)
+      && String(a.created_at || '') === String(b.created_at || '')
+      && String(a.performed_date || '') === String(b.performed_date || '');
+  }
   async function discardUnlinkedAttachment(path) {
     const isLinked = (documentData?.attachments || []).some(a => String(a.dropbox_path || '') === String(path));
     if (isLinked) return;
     try { await deleteFile(path); } catch (_) {}
   }
-  async function uploadAttachment(toolId, kind, file, performedDate = '') {
+  async function uploadAttachment(toolId, kind, file, performedDate = '', replaceReviewId = null) {
     const endProgress = beginOperationProgress('attachment');
-    try { return await performUploadAttachment(toolId, kind, file, performedDate); }
+    try { return await performUploadAttachment(toolId, kind, file, performedDate, replaceReviewId); }
     finally { endProgress(); }
   }
-  async function performUploadAttachment(toolId, kind, file, performedDate = '') {
+  async function updateReview(attachmentId, performedDate, file = null) {
+    if (!file) return runAction('update_review', { attachment_id:attachmentId, performed_date:performedDate });
+    const reviewId = Number(attachmentId);
+    const review = (documentData?.attachments || []).find(item => Number(item.attachment_id) === reviewId && item.kind === 'review');
+    if (!review) throw new Error('La revisión ya no está disponible. Sincroniza el libro y vuelve a abrir la ficha.');
+    return uploadAttachment(review.tool_id, 'review', file, performedDate, reviewId);
+  }
+  async function performUploadAttachment(toolId, kind, file, performedDate = '', replaceReviewId = null) {
     await syncIfChanged();
     const tool = ensureTool(documentData, toolId);
     const normalizedKind = kind === 'image' ? 'image1' : String(kind);
@@ -1427,6 +1487,10 @@
     const isReview = normalizedKind === 'review';
     const isPdf = isManual || isTechnicalSheet || isReview;
     if (!isPdf && !['image1', 'image2', 'image3'].includes(normalizedKind)) throw new Error('Tipo de archivo desconocido.');
+    const replaceReview = isReview && replaceReviewId !== null && replaceReviewId !== undefined && String(replaceReviewId) !== '';
+    if (replaceReviewId !== null && replaceReviewId !== undefined && !replaceReview) throw new Error('Solo se puede sustituir el PDF de una revisión existente.');
+    const requestedReviewId = replaceReview ? Number(replaceReviewId) : 0;
+    if (replaceReview && (!Number.isSafeInteger(requestedReviewId) || requestedReviewId <= 0)) throw new Error('Selecciona una revisión válida para sustituir.');
     const reviewDate = isReview ? validateDate(performedDate, 'fecha de realización de la revisión') : '';
     const suffix = String(file.name || '').split('.').pop().toLowerCase();
     const allowed = isPdf ? ['pdf'] : ['jpg', 'jpeg', 'png', 'webp'];
@@ -1443,14 +1507,18 @@
     const cleanName = String(file.name || 'archivo').split(/[\\/]/).pop().replace(/[^A-Za-z0-9_.() -]+/g, '_').slice(-120) || 'archivo';
     const objectName = `${safeCode}_${randomString(8)}_${cleanName}`;
     const remotePath = normalizeDropboxPath(`${prefs.attachmentsPath}/${objectName}`);
-    const previous = attachmentForSlot(documentData.attachments, tool.tool_id, normalizedKind);
+    const previous = replaceReview
+      ? documentData.attachments.find(item => Number(item.attachment_id) === requestedReviewId && Number(item.tool_id) === Number(tool.tool_id) && item.kind === 'review')
+      : attachmentForSlot(documentData.attachments, tool.tool_id, normalizedKind);
+    if (replaceReview && !previous) throw new Error('La revisión ya no está disponible. Sincroniza el libro y vuelve a abrir la ficha.');
     const createdAt = isoNow();
     const kindValue = isManual ? 'manual' : isTechnicalSheet ? 'technical_sheet' : isReview ? 'review' : 'image';
     const makeEntry = baseDoc => ({
-      attachment_id: highestId(baseDoc.attachments, 'attachment_id'), tool_id: Number(tool.tool_id),
+      attachment_id: replaceReview ? Number(previous.attachment_id) : highestId(baseDoc.attachments, 'attachment_id'),
+      tool_id: Number(tool.tool_id),
       kind: kindValue, slot: isPdf ? 0 : Number(normalizedKind.slice(-1)),
       dropbox_path: remotePath, name: file.name, mime_type: file.type || (isPdf ? 'application/pdf' : `image/${suffix === 'jpg' ? 'jpeg' : suffix}`),
-      size_bytes: file.size, created_at: createdAt, performed_date: reviewDate,
+      size_bytes: file.size, created_at: replaceReview ? (previous.created_at || createdAt) : createdAt, performed_date: reviewDate,
     });
     const makeNextDoc = (baseDoc, oldEntry) => {
       const next = JSON.parse(JSON.stringify(baseDoc));
@@ -1458,32 +1526,49 @@
       next.attachments.push(makeEntry(baseDoc));
       return next;
     };
+    const cleanupUnlinkedUpload = async error => {
+      if (replaceReview) {
+        const cleanup = await deleteLinkedAttachmentFiles([remotePath], documentData?.attachments || [], prefs.attachmentsPath);
+        if (cleanup.failed.length) error.message += ' Además, no se pudo limpiar el PDF nuevo que quedó sin vincular; revisa la carpeta Adjuntos en Dropbox.';
+      } else await discardUnlinkedAttachment(remotePath);
+    };
     await ensureFolderTree(prefs.attachmentsPath);
     await uploadFile(remotePath, bytes, 'add');
     try {
       await saveDocument(makeNextDoc(documentData, previous));
     } catch (error) {
       if (error.code !== 'DROPBOX_WORKBOOK_REVISION_CONFLICT' || !documentData) {
-        if (error.safeToDeleteAttachment) await discardUnlinkedAttachment(remotePath);
+        if (error.safeToDeleteAttachment) await cleanupUnlinkedUpload(error);
         throw error;
       }
-      const latestSlot = attachmentForSlot(documentData.attachments, tool.tool_id, normalizedKind);
-      if (!sameAttachmentRef(previous, latestSlot)) {
-        await discardUnlinkedAttachment(remotePath);
-        throw new Error('Dropbox cambió mientras se guardaba el adjunto y otra edición ya modificó este documento. El archivo nuevo no se vinculó; sincroniza y vuelve a intentarlo. No se sobrescribieron los cambios remotos.');
+      const latestSlot = replaceReview
+        ? documentData.attachments.find(item => Number(item.attachment_id) === requestedReviewId && Number(item.tool_id) === Number(tool.tool_id) && item.kind === 'review')
+        : attachmentForSlot(documentData.attachments, tool.tool_id, normalizedKind);
+      const samePrevious = replaceReview ? sameReviewEntry(previous, latestSlot) : sameAttachmentRef(previous, latestSlot);
+      if (!samePrevious) {
+        const conflict = new Error('Dropbox cambió mientras se guardaba el adjunto y otra edición ya modificó este documento. El archivo nuevo no se vinculó; sincroniza y vuelve a intentarlo. No se sobrescribieron los cambios remotos.');
+        conflict.code = 'DROPBOX_WORKBOOK_REVISION_CONFLICT';
+        conflict.synced = true;
+        await cleanupUnlinkedUpload(conflict);
+        throw conflict;
       }
       try {
         await saveDocument(makeNextDoc(documentData, latestSlot), { skipBackup:error.backupCompleted === true });
       } catch (retryError) {
-        if (retryError.safeToDeleteAttachment) await discardUnlinkedAttachment(remotePath);
+        if (retryError.safeToDeleteAttachment) await cleanupUnlinkedUpload(retryError);
         if (retryError.code === 'DROPBOX_WORKBOOK_REVISION_CONFLICT') {
           throw new Error('Dropbox volvió a cambiar durante el reintento. He sincronizado el libro, pero el adjunto no se vinculó. Vuelve a intentarlo; no se sobrescribieron los cambios remotos.');
         }
         throw retryError;
       }
     }
-    if (previous?.dropbox_path && previous.dropbox_path !== remotePath) await discardUnlinkedAttachment(previous.dropbox_path);
-    return { ok: true, kind: normalizedKind, name: file.name, path: remotePath };
+    let fileCleanup = null;
+    if (previous?.dropbox_path && previous.dropbox_path !== remotePath) {
+      if (replaceReview) fileCleanup = await deleteLinkedAttachmentFiles([previous.dropbox_path], documentData.attachments, prefs.attachmentsPath);
+      else await discardUnlinkedAttachment(previous.dropbox_path);
+    }
+    const savedEntry = (documentData?.attachments || []).find(item => String(item.dropbox_path || '') === remotePath);
+    return { ok:true, kind:normalizedKind, attachment_id:savedEntry ? Number(savedEntry.attachment_id) : (replaceReview ? requestedReviewId : undefined), name:file.name, path:remotePath, ...(fileCleanup ? { file_cleanup:fileCleanup } : {}) };
   }
   async function getFileLink(path) {
     const cached = tempLinks.get(path);
@@ -1509,7 +1594,7 @@
   window.ObraStore = {
     getPrefs, savePrefs, getAuth, clearAuth, accountLabel, initialize, startOAuth,
     disconnect: revokeToken, loadWorkbook, refresh: syncIfChanged, action: runAction,
-    createWorkbook, uploadAttachment, fileLink: getFileLink, downloadAttachment: getAttachmentFile,
+    createWorkbook, uploadAttachment, updateReview, fileLink: getFileLink, downloadAttachment: getAttachmentFile,
     getState: () => documentData ? getState(documentData, prefs.workbookPath) : null,
     isWorkbookLoaded: () => !!documentData,
     createBackup: () => createBackup(true),

@@ -267,11 +267,12 @@ select option{background:#17222c;color:#edf3f7}
 .detail-field strong{display:block;font-size:10px;font-weight:620;word-break:break-word}
 .detail-section-heading{font-size:11px;font-weight:700;margin:14px 0 8px}
 .detail-tabs{display:flex;align-items:stretch;gap:4px;overflow-x:auto;margin:15px 0 0;padding:0 1px;border-bottom:1px solid var(--line-soft);scrollbar-width:thin}
-.detail-tab{position:relative;display:inline-flex;flex:1 0 auto;align-items:center;justify-content:center;gap:6px;min-width:0;min-height:40px;padding:9px 11px;border:0;border-radius:9px 9px 0 0;background:transparent;color:#91a2ad;font:inherit;font-size:10px;font-weight:650;line-height:1.3;text-align:center;cursor:pointer;transition:background .15s ease,color .15s ease}
-.detail-tab:hover{background:rgba(255,255,255,.035);color:#e5eef2}
-.detail-tab.is-active{background:rgba(86,214,189,.075);color:#c9f3e9}
+.detail-tab{position:relative;display:inline-flex;flex:1 0 auto;align-items:center;justify-content:center;gap:6px;min-width:0;min-height:40px;padding:9px 11px;border:1px solid transparent;border-radius:9px 9px 0 0;background:transparent;color:#91a2ad;font:inherit;font-size:10px;font-weight:650;line-height:1.3;text-align:center;cursor:pointer;transition:background .15s ease,color .15s ease,border-color .15s ease}
+.detail-tab:not(.is-active){border-color:#394c58;background:rgba(255,255,255,.018);color:#b2c0c8;box-shadow:inset 0 1px 0 rgba(255,255,255,.025)}
+.detail-tab:hover{background:rgba(255,255,255,.055);border-color:#526975;color:#f0f5f7}
+.detail-tab.is-active,.detail-tab.is-active:hover{border-color:rgba(86,214,189,.28);border-bottom-color:transparent;background:rgba(86,214,189,.075);color:#c9f3e9}
 .detail-tab.is-active::after{position:absolute;right:8px;bottom:-1px;left:8px;height:2px;border-radius:2px;background:var(--teal);content:""}
-.detail-tab:focus-visible,.detail-history-preview-button:focus-visible{outline:2px solid var(--teal);outline-offset:2px;z-index:2}
+.detail-tab:focus-visible,.detail-history-preview-button:focus-visible,.detail-history-action-button:focus-visible{outline:2px solid var(--teal);outline-offset:2px;z-index:2}
 .detail-tab-count{display:inline-grid;min-width:18px;height:18px;place-items:center;padding:0 5px;border:1px solid rgba(171,191,202,.14);border-radius:999px;background:rgba(255,255,255,.035);color:#9eafb9;font-size:8px;font-weight:700}
 .detail-tab.is-active .detail-tab-count{border-color:rgba(86,214,189,.2);background:rgba(86,214,189,.1);color:#b6eee0}
 .detail-tab-panel{padding-top:14px}
@@ -289,7 +290,10 @@ select option{background:#17222c;color:#edf3f7}
 .detail-history-date{color:#a8bac4;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap}
 .detail-history-file-cell{max-width:360px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .detail-history-action-cell{width:1%;white-space:nowrap}
-.detail-history-preview-button{min-height:29px;padding:6px 9px;font-size:9px}
+.detail-history-actions{display:flex;align-items:center;gap:5px}
+.detail-history-preview-button,.detail-history-action-button{min-height:29px;padding:6px 9px;font-size:9px}
+.detail-history-action-button.button-danger{color:#ffb1b1}
+.detail-review-table{min-width:630px}
 .detail-history-notes{min-width:150px;max-width:280px;white-space:pre-wrap;overflow-wrap:anywhere}
 .detail-location-table{min-width:1050px}
 .history-list{display:grid;gap:7px;max-height:260px;overflow:auto}
@@ -399,6 +403,8 @@ select option{background:#17222c;color:#edf3f7}
 .attachment-remove input{accent-color:#dc7777;width:13px;height:13px;margin:0}
 .detail-attachments{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-bottom:13px}
 .review-date-field{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;max-width:260px;margin-top:7px}
+.review-edit-content{display:grid;gap:12px}
+.review-edit-current-document{min-width:0}
 .review-history-list{display:grid;gap:8px;max-height:360px;overflow:auto;margin-bottom:13px;padding:1px 2px 1px 0}
 .review-attachment{min-width:0}
 .attachment-link{display:flex;align-items:center;gap:10px;min-width:0;padding:10px;border:1px solid rgba(86,214,189,.17);background:rgba(86,214,189,.045);border-radius:10px;text-decoration:none;color:#e8f2f4;transition:.15s ease}

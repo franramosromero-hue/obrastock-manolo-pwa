@@ -1517,6 +1517,64 @@ async function resetDatabaseAction() {
     toast(error.message || 'No se pudo reiniciar la base.', 'error');
   }
 }
+function getReviewContext(reviewId) {
+  const targetId = String(reviewId);
+  for (const tool of state.tools || []) {
+    const review = (tool.reviews || []).find(item => String(item.id) === targetId);
+    if (review) return { tool, review };
+  }
+  return null;
+}
+function openEditReview(reviewId) {
+  const context = getReviewContext(reviewId);
+  if (!context) { toast('La revisión ya no está disponible. Sincroniza y vuelve a abrir la ficha.', 'error'); return; }
+  const { tool, review } = context;
+  const currentName = review.name || `Revision_${review.date || 'sin_fecha'}.pdf`;
+  const currentPdf = review.path
+    ? `<button class="attachment-link review-edit-current-pdf" type="button" data-attachment-preview data-preview-type="pdf" data-preview-path="${escapeHtml(review.path)}" data-preview-name="${escapeHtml(currentName)}"><span class="attachment-file-icon">PDF</span><span><strong>PDF asociado actualmente</strong><small>${escapeHtml(currentName)}</small></span><span class="attachment-open">Previsualizar ↗</span></button>`
+    : `<div class="attachment-empty">Esta revisión no tiene un PDF vinculado.</div>`;
+  const body = `<div class="review-edit-content">
+    <div class="inline-info"><span class="info-badge">i</span><span>Corrige la fecha o elige otro PDF si el archivo asociado también era incorrecto. Si no seleccionas un PDF nuevo, se conservará el actual.</span></div>
+    <div class="review-edit-current-document">${currentPdf}</div>
+    <div class="form-grid">
+      ${field('Fecha en la que se realizó', 'performed_date', review.date || '', { type:'date', required:true, full:true })}
+      <div class="form-field full"><label for="reviewReplacementFile">Reemplazar PDF (opcional)</label><input id="reviewReplacementFile" name="review_replacement_file" type="file" accept=".pdf,application/pdf"><small>PDF de hasta 30 MB. El archivo anterior solo se retirará después de guardar correctamente el libro y comprobar que no está vinculado a otra fila.</small></div>
+    </div>
+  </div>`;
+  openModal({ title:'Editar revisión', description:`${tool.name} · ${currentName}`, body, submitText:'Guardar revisión', kicker:'HISTORIAL DE REVISIONES', onSubmit:async (fd, form) => {
+    const date = String(fd.get('performed_date') || '');
+    if (!date) throw new Error('Indica la fecha en la que se realizó la revisión.');
+    const replacement = form.querySelector('[name="review_replacement_file"]')?.files?.[0] || null;
+    const result = await window.ObraStore.updateReview(review.id, date, replacement);
+    if (result.file_cleanup?.failed?.length) return { message:'La revisión se actualizó, pero no se pudo confirmar la limpieza del PDF anterior en Dropbox. Revisa la carpeta Adjuntos.', type:'error' };
+    if (result.file_cleanup?.still_referenced?.length) return { message:'Revisión actualizada. El PDF anterior se conservó porque sigue vinculado a otro registro.', type:'success' };
+    return 'Revisión actualizada.';
+  }});
+}
+async function deleteReviewAction(reviewId) {
+  const context = getReviewContext(reviewId);
+  if (!context) { toast('La revisión ya no está disponible. Sincroniza y vuelve a abrir la ficha.', 'error'); return; }
+  const { tool, review } = context;
+  const reviewName = review.name || `Revision_${review.date || 'sin_fecha'}.pdf`;
+  const confirmed = window.confirm(`¿Eliminar la revisión del ${formatDate(review.date)} de «${tool.name}» (${reviewName})? Se quitará del historial. Tras guardar el libro, el PDF se borrará de Dropbox solo si ya no está vinculado a otro registro. Esta acción no se puede deshacer.`);
+  if (!confirmed) return;
+  try {
+    const result = await postAction('delete_review', { attachment_id:review.id });
+    await loadState({ useCurrent:true });
+    openDetail(tool.id);
+    const cleanup = result.file_cleanup;
+    if (cleanup?.failed?.length) toast('La revisión se quitó del historial, pero no se pudo confirmar la limpieza del PDF en Dropbox. Revisa la carpeta Adjuntos.', 'error');
+    else if (cleanup?.still_referenced?.length) toast('Revisión eliminada del historial. El PDF se conservó porque sigue vinculado a otro registro.');
+    else if (result.removed_path) toast('Revisión eliminada; su PDF se retiró de Dropbox si ya no estaba en uso.');
+    else toast('Revisión eliminada del historial.');
+  } catch (error) {
+    if (error.code === 'DROPBOX_WORKBOOK_REVISION_CONFLICT' && error.synced) {
+      await loadState({ useCurrent:true });
+      openDetail(tool.id);
+    }
+    throw error;
+  }
+}
 function openDetail(id) {
   const tool = getTool(id);
   if (!tool) return;
@@ -1539,7 +1597,10 @@ function openDetail(id) {
   const attachmentsHtml = `<div class="detail-section-heading">Manual, ficha técnica y fotografías</div><div class="detail-attachments">${manualCard}${technicalSheetCard}${imageCards || '<div class="attachment-empty">Sin imágenes añadidas</div>'}</div>`;
   const reviewRows = reviews.map(review => {
     const previewName = review.name || ('Revision_' + (review.date || 'sin_fecha') + '.pdf');
-    return `<tr><td class="detail-history-date">${formatDate(review.date)}</td><td class="detail-history-file-cell" title="${escapeHtml(previewName)}">${escapeHtml(previewName)}</td><td class="detail-history-action-cell"><button class="button button-secondary button-small detail-history-preview-button" type="button" data-attachment-preview data-preview-type="pdf" data-preview-path="${escapeHtml(review.path)}" data-preview-name="${escapeHtml(previewName)}" aria-label="Previsualizar revisión del ${formatDate(review.date)}">Previsualizar</button></td></tr>`;
+    const previewButton = review.path
+      ? `<button class="button button-secondary button-small detail-history-preview-button" type="button" data-attachment-preview data-preview-type="pdf" data-preview-path="${escapeHtml(review.path)}" data-preview-name="${escapeHtml(previewName)}" aria-label="Previsualizar revisión del ${formatDate(review.date)}">Previsualizar</button>`
+      : `<span class="muted">Sin PDF</span>`;
+    return `<tr><td class="detail-history-date">${formatDate(review.date)}</td><td class="detail-history-file-cell" title="${escapeHtml(previewName)}">${escapeHtml(previewName)}</td><td class="detail-history-action-cell">${previewButton}</td><td class="detail-history-action-cell"><div class="detail-history-actions"><button class="button button-secondary button-small detail-history-action-button" type="button" data-action="edit-review" data-id="${review.id}" aria-label="Editar revisión del ${formatDate(review.date)}">Editar</button><button class="button button-danger button-small detail-history-action-button" type="button" data-action="delete-review" data-id="${review.id}" aria-label="Eliminar revisión del ${formatDate(review.date)}">Eliminar</button></div></td></tr>`;
   }).join('');
   const locationRows = history.map(m => {
     const destination = m.to_name || (m.movement_type === 'baja' ? 'Baja' : '—');
@@ -1575,7 +1636,7 @@ function openDetail(id) {
   </section>`;
   const reviewsPanel = `<section class="detail-tab-panel" id="toolDetailPanelReviews" data-detail-panel="reviews" role="tabpanel" aria-labelledby="toolDetailTabReviews" tabindex="0" hidden>
     <div class="detail-tab-panel-heading"><div><h3>Historial de revisiones</h3><p>PDF escaneados con su fecha de realización.</p></div><span class="detail-tab-record-count">${reviewCount} ${reviewCount === 1 ? 'revisión' : 'revisiones'}</span></div>
-    ${reviewCount ? `<div class="detail-history-table-wrap" role="region" aria-label="Tabla del historial de revisiones" tabindex="0"><table class="detail-history-table detail-review-table"><thead><tr><th scope="col">Fecha</th><th scope="col">Documento PDF</th><th scope="col">Vista previa</th></tr></thead><tbody>${reviewRows}</tbody></table></div>` : `<div class="attachment-empty">Sin revisiones registradas</div>`}
+    ${reviewCount ? `<div class="detail-history-table-wrap" role="region" aria-label="Tabla del historial de revisiones" tabindex="0"><table class="detail-history-table detail-review-table"><thead><tr><th scope="col">Fecha</th><th scope="col">Documento PDF</th><th scope="col">Vista previa</th><th scope="col">Acciones</th></tr></thead><tbody>${reviewRows}</tbody></table></div>` : `<div class="attachment-empty">Sin revisiones registradas</div>`}
   </section>`;
   const locationsPanel = `<section class="detail-tab-panel" id="toolDetailPanelLocations" data-detail-panel="locations" role="tabpanel" aria-labelledby="toolDetailTabLocations" tabindex="0" hidden>
     <div class="detail-tab-panel-heading"><div><h3>Historial de localizaciones y movimientos</h3><p>Ordenado desde el registro más reciente.</p></div><span class="detail-tab-record-count">${locationCount} ${locationCount === 1 ? 'registro' : 'registros'}</span></div>
@@ -2048,6 +2109,8 @@ async function handleAction(action, id) {
     case 'reactivate-location': locationAction(id, true); break;
     case 'delete-location': await deleteLocationAction(id); break;
     case 'edit-tool': openEditTool(id); break;
+    case 'edit-review': openEditReview(id); break;
+    case 'delete-review': await deleteReviewAction(id); break;
     case 'show-tool': openDetail(id); break;
     case 'assign-tool': openAssignmentModal(id || ''); break;
     case 'quantity-move': openQuantityMoveModal(id || ''); break;

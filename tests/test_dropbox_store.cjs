@@ -21,7 +21,7 @@ function makeResponse(data, status = 200, headers = {}) {
   const body = data instanceof Uint8Array ? data : JSON.stringify(data);
   return new Response(body, { status, headers: { ...(data instanceof Uint8Array ? {} : { 'Content-Type':'application/json' }), ...headers } });
 }
-async function setupStore({ race = false, attachmentWriteRace = false, folderConflict = false, backupFailure = false, externalToolConflict = false, folderListRace = false, resetCleanupRace = false, deleteCleanupRace = false, attachmentFiles = [], existingBackupFiles = [] } = {}) {
+async function setupStore({ race = false, attachmentWriteRace = false, folderConflict = false, backupFailure = false, externalToolConflict = false, externalReviewConflict = false, folderListRace = false, resetCleanupRace = false, deleteCleanupRace = false, attachmentFiles = [], existingBackupFiles = [] } = {}) {
   const prefs = new Map();
   prefs.set('obrastock.dropbox.auth.v1', JSON.stringify({ access_token:'fake-access', refresh_token:'', expires_at:Date.now()+60*60*1000, account:null }));
   const localStorage = { getItem:k=>prefs.has(k)?prefs.get(k):null, setItem:(k,v)=>prefs.set(k,v), removeItem:k=>prefs.delete(k) };
@@ -126,6 +126,17 @@ async function setupStore({ race = false, attachmentWriteRace = false, folderCon
             remoteWb.Sheets.Herramientas = XLSX.utils.aoa_to_sheet(remoteRows);
             activeBytes = new Uint8Array(XLSX.write(remoteWb,{bookType:'xlsx',type:'array'}));
           }
+          if (externalReviewConflict) {
+            const remoteWb = XLSX.read(activeBytes,{type:'array'});
+            const remoteRows = XLSX.utils.sheet_to_json(remoteWb.Sheets.Adjuntos,{header:1});
+            const headers = remoteRows[0] || [];
+            const reviewRow = remoteRows.find(row => row[headers.indexOf('kind')] === 'review');
+            if (reviewRow && headers.includes('performed_date')) {
+              reviewRow[headers.indexOf('performed_date')] = '2025-02-15';
+              remoteWb.Sheets.Adjuntos = XLSX.utils.aoa_to_sheet(remoteRows);
+              activeBytes = new Uint8Array(XLSX.write(remoteWb,{bookType:'xlsx',type:'array'}));
+            }
+          }
           currentRev = 'rev-external-during-attachment-save';
           return makeResponse({ error_summary:'path/conflict/file/' },409);
         }
@@ -178,7 +189,7 @@ async function setupStore({ race = false, attachmentWriteRace = false, folderCon
   localStorage.setItem('obrastock.dropbox.auth.v1',JSON.stringify({ access_token:'fake-access', refresh_token:'', expires_at:Date.now()+60*60*1000, account:null }));
   await window.ObraStore.initialize();
   await window.ObraStore.loadWorkbook();
-  return { store:window.ObraStore, uploads, window, session, progressEvents, filePaths, folderPaths, backupFiles, attachmentBytes, getRev:()=>currentRev, getBytes:()=>activeBytes, setRev:v=>{currentRev=v;}, setRaceRev:()=>{race=true;}, setDeleteFailure:path=>deleteFailurePaths.add(path), getMetadataCalls:()=>metadataCalls };
+  return { store:window.ObraStore, uploads, window, session, progressEvents, filePaths, folderPaths, backupFiles, attachmentBytes, getRev:()=>currentRev, getBytes:()=>activeBytes, setBytes:bytes=>{activeBytes=bytes;}, setRev:v=>{currentRev=v;}, setRaceRev:()=>{race=true;}, setAttachmentWriteRace:()=>{attachmentWriteRace=true;attachmentWriteRaceTriggered=false;}, setDeleteFailure:path=>deleteFailurePaths.add(path), getMetadataCalls:()=>metadataCalls };
 }
 
 (async()=>{
@@ -316,9 +327,89 @@ async function setupStore({ race = false, attachmentWriteRace = false, folderCon
   const savedReviewRows = pdfRows.slice(1).filter(row=>row[pdfHeaders.indexOf('kind')]==='review');
   assert.equal(savedReviewRows.length,2);
   assert.deepEqual(savedReviewRows.map(row=>row[pdfHeaders.indexOf('performed_date')]).sort(),['2025-01-12','2026-12-08']);
+  const correctedDate = await pdfStore.store.updateReview(reviewOlder.attachment_id,'2025-01-13');
+  assert.equal(correctedDate.attachment_id,reviewOlder.attachment_id);
+  let currentOlderReview = pdfStore.store.getState().tools.find(tool=>tool.id===1).reviews.find(review=>review.id===reviewOlder.attachment_id);
+  assert.equal(currentOlderReview.date,'2025-01-13','La fecha de una revisión existente debe poder corregirse.');
+  assert.equal(currentOlderReview.path,reviewOlder.path,'Corregir la fecha sin adjuntar un PDF debe conservar el archivo actual.');
+  const replacementFile = makePdfFile('revision-2025-corregida.pdf');
+  const replacedReview = await pdfStore.store.updateReview(reviewOlder.attachment_id,'2025-01-14',replacementFile);
+  assert.equal(replacedReview.attachment_id,reviewOlder.attachment_id,'Reemplazar el PDF debe conservar la identidad de la revisión.');
+  assert.notEqual(replacedReview.path,reviewOlder.path);
+  assert.equal(replacedReview.name,'revision-2025-corregida.pdf');
+  assert.equal(pdfStore.filePaths.has(reviewOlder.path),false,'El PDF anterior se limpia después de guardar y comprobar que no tiene referencias.');
+  assert.ok(replacedReview.file_cleanup.deleted.includes(reviewOlder.path));
+  currentOlderReview = pdfStore.store.getState().tools.find(tool=>tool.id===1).reviews.find(review=>review.id===reviewOlder.attachment_id);
+  assert.equal(currentOlderReview.date,'2025-01-14');
+  assert.equal(currentOlderReview.path,replacedReview.path);
+  assert.equal(pdfStore.store.getState().tools.find(tool=>tool.id===1).reviews.length,2,'Reemplazar un PDF no debe crear otra fila ni perder otras revisiones.');
+
+  const sharedReviewWb = XLSX.read(pdfStore.getBytes(),{type:'array'});
+  const sharedReviewRows = XLSX.utils.sheet_to_json(sharedReviewWb.Sheets.Adjuntos,{header:1});
+  const sharedHeaders = sharedReviewRows[0];
+  const sharedOriginal = sharedReviewRows.find(row=>row[sharedHeaders.indexOf('attachment_id')]===reviewNewer.attachment_id);
+  const sharedCopy = sharedOriginal.slice();
+  sharedCopy[sharedHeaders.indexOf('attachment_id')] = 100;
+  sharedCopy[sharedHeaders.indexOf('name')] = 'shared-review-reference.pdf';
+  sharedReviewRows.push(sharedCopy);
+  sharedReviewWb.Sheets.Adjuntos = XLSX.utils.aoa_to_sheet(sharedReviewRows);
+  pdfStore.setBytes(new Uint8Array(XLSX.write(sharedReviewWb,{bookType:'xlsx',type:'array'})));
+  pdfStore.setRev('rev-external-shared-review-reference');
+  await pdfStore.store.loadWorkbook();
+  const deletedSharedReview = await pdfStore.store.action('delete_review',{attachment_id:reviewNewer.attachment_id});
+  assert.equal(deletedSharedReview.deleted_review_id,reviewNewer.attachment_id);
+  assert.equal(pdfStore.store.getState().tools.find(tool=>tool.id===1).reviews.some(review=>review.id===reviewNewer.attachment_id),false,'La fila de revisión elegida debe salir del historial.');
+  assert.equal(pdfStore.filePaths.has(reviewNewer.path),true,'Si otro registro conserva la misma ruta, el PDF debe permanecer en Dropbox.');
+  assert.equal(deletedSharedReview.file_cleanup.still_referenced.length,1,'La eliminación debe informar que el PDF sigue referenciado.');
+  const deletedLastReference = await pdfStore.store.action('delete_review',{attachment_id:100});
+  assert.equal(pdfStore.filePaths.has(reviewNewer.path),false,'Al quitar la última referencia, el PDF puede borrarse de Dropbox.');
+  assert.ok(deletedLastReference.file_cleanup.deleted.includes(reviewNewer.path));
   await pdfStore.store.action('remove_attachment',{tool_id:1,kind:'technical_sheet'});
   assert.equal(pdfStore.filePaths.has(technicalV2.path),false,'Quitar la Ficha técnica debe limpiar el archivo físico solo después de guardar el libro.');
-  assert.equal(pdfStore.store.getState().tools.find(tool=>tool.id===1).reviews.length,2,'Quitar la Ficha técnica no debe afectar al historial de revisiones.');
+  assert.equal(pdfStore.store.getState().tools.find(tool=>tool.id===1).reviews.length,1,'Quitar la Ficha técnica no debe afectar a la revisión que sigue en el historial.');
+
+  const reviewRetryStore = await setupStore();
+  reviewRetryStore.store.savePrefs({ backupPolicy:'manual' });
+  const retryReview = await reviewRetryStore.store.uploadAttachment(1,'review',makePdfFile('revision-reintento.pdf'),'2025-02-01');
+  reviewRetryStore.setAttachmentWriteRace();
+  const retryDateResult = await reviewRetryStore.store.updateReview(retryReview.attachment_id,'2025-02-02');
+  assert.equal(retryDateResult.attachment_id,retryReview.attachment_id,'Una edición de fecha debe conservar la identidad de la revisión tras un reintento seguro.');
+  assert.equal(reviewRetryStore.store.getState().tools.find(tool=>tool.id===1).reviews[0].date,'2025-02-02');
+  assert.equal(reviewRetryStore.uploads.filter(item=>item.path==='/Modelo_inventario.xlsx').length,3,'Si solo cambió la revisión del libro y la fila sigue intacta, la corrección puede reintentarse sobre el estado sincronizado.');
+  reviewRetryStore.setAttachmentWriteRace();
+  const retryDeleteResult = await reviewRetryStore.store.action('delete_review',{attachment_id:retryReview.attachment_id});
+  assert.equal(retryDeleteResult.file_cleanup.deleted.length,1,'La eliminación reintentada debe retirar el PDF solo después del guardado.');
+  assert.equal(reviewRetryStore.store.getState().tools.find(tool=>tool.id===1).reviews.length,0);
+  assert.equal(reviewRetryStore.filePaths.has(retryReview.path),false);
+
+  const changedReviewConflict = await setupStore({ externalReviewConflict:true });
+  changedReviewConflict.store.savePrefs({ backupPolicy:'manual' });
+  const protectedReview = await changedReviewConflict.store.uploadAttachment(1,'review',makePdfFile('revision-remota.pdf'),'2025-02-01');
+  changedReviewConflict.setAttachmentWriteRace();
+  await assert.rejects(changedReviewConflict.store.updateReview(protectedReview.attachment_id,'2025-02-02',makePdfFile('no-vincular.pdf')),/otra edición ya modificó este documento/,'Un reemplazo no debe pisar si Dropbox modificó la misma revisión durante la subida.');
+  const protectedReviewState = changedReviewConflict.store.getState().tools.find(tool=>tool.id===1).reviews[0];
+  assert.equal(protectedReviewState.date,'2025-02-15','Debe conservarse la fecha que llegó desde Dropbox.');
+  assert.equal(protectedReviewState.path,protectedReview.path,'Debe conservarse el PDF remoto ya vinculado.');
+  assert.equal(changedReviewConflict.filePaths.has(protectedReview.path),true,'El PDF original no se elimina cuando hay un conflicto sobre la misma revisión.');
+  assert.equal([...changedReviewConflict.filePaths].some(path=>path.endsWith('_no-vincular.pdf')),false,'El nuevo PDF no vinculado se limpia si el conflicto impide sustituir la revisión.');
+
+  const changedReviewDeleteConflict = await setupStore({ externalReviewConflict:true });
+  changedReviewDeleteConflict.store.savePrefs({ backupPolicy:'manual' });
+  const protectedDeleteReview = await changedReviewDeleteConflict.store.uploadAttachment(1,'review',makePdfFile('revision-no-borrar.pdf'),'2025-02-01');
+  changedReviewDeleteConflict.setAttachmentWriteRace();
+  await assert.rejects(changedReviewDeleteConflict.store.action('delete_review',{attachment_id:protectedDeleteReview.attachment_id}),/cambios en esta misma revisión/,'Una eliminación debe detenerse si Dropbox modificó esa misma revisión.');
+  assert.equal(changedReviewDeleteConflict.store.getState().tools.find(tool=>tool.id===1).reviews[0].date,'2025-02-15','La eliminación conflictiva debe conservar los cambios remotos a la revisión.');
+  assert.equal(changedReviewDeleteConflict.store.getState().tools.find(tool=>tool.id===1).reviews.length,1);
+  assert.equal(changedReviewDeleteConflict.filePaths.has(protectedDeleteReview.path),true,'Un conflicto debe conservar el PDF que sigue referenciado.');
+
+  const reviewDeleteFailure = await setupStore();
+  reviewDeleteFailure.store.savePrefs({ backupPolicy:'manual' });
+  const reviewWithPendingCleanup = await reviewDeleteFailure.store.uploadAttachment(1,'review',makePdfFile('revision-limpieza-pendiente.pdf'),'2025-02-01');
+  reviewDeleteFailure.setDeleteFailure(reviewWithPendingCleanup.path);
+  const reviewCleanupResult = await reviewDeleteFailure.store.action('delete_review',{attachment_id:reviewWithPendingCleanup.attachment_id});
+  assert.equal(reviewDeleteFailure.store.getState().tools.find(tool=>tool.id===1).reviews.length,0,'El registro debe quitarse del historial cuando el XLSX se guarda aunque falle la limpieza física.');
+  assert.equal(reviewDeleteFailure.filePaths.has(reviewWithPendingCleanup.path),true,'Si Dropbox rechaza el borrado, el PDF queda intacto para poder revisarlo.');
+  assert.equal(reviewCleanupResult.file_cleanup.failed.length,1,'La app debe informar de la limpieza física pendiente.');
 
   const backupFailureTest = await setupStore({ backupFailure:true });
   backupFailureTest.store.savePrefs({ backupPolicy:'manual' });
