@@ -1,6 +1,12 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # Registro de cambios de ObraStock PWA
 
+## 0.4.22 · 9 de diciembre de 2026
+
+- Añadida la opción para generar el informe en páginas A4 **Vertical** o **Horizontal**. La orientación predeterminada sigue siendo horizontal; la elección se conserva al volver a los filtros y se aplica a la vista previa y al PDF/impresión.
+- El modo vertical usa una hoja más estrecha y ajusta las tablas para mantener sus columnas dentro de la página; puede necesitar más páginas.
+- No cambia el esquema XLSX 1.2 ni modifica Dropbox o los datos.
+
 ## 0.4.21 · 9 de diciembre de 2026
 
 - Ajustada la vista previa adaptable: el modal puede aprovechar pantallas de escritorio; en iPad la hoja se contrae al ancho disponible, con tablas de ancho fijo y texto envolvente para evitar columnas cortadas.

@@ -1703,6 +1703,8 @@ function inventoryReportStatus(tool) {
 function renderInventoryReportDocument(filters, model) {
   const compact = filters.mode === 'compact';
   const reportModeLabel = compact ? 'Compacto' : 'Formal y completo';
+  const orientation = filters.orientation === 'portrait' ? 'portrait' : 'landscape';
+  const orientationLabel = orientation === 'portrait' ? 'Vertical (A4)' : 'Horizontal (A4)';
   const issued = new Intl.DateTimeFormat('es-ES', { dateStyle:'long', timeStyle:'short' }).format(new Date());
   const location = filters.locationId ? state.locations.find(item => String(item.id) === String(filters.locationId))?.name || 'Localización archivada' : 'Todas las localizaciones';
   const trackingLabel = filters.tracking === 'individual' ? 'Herramientas individuales' : filters.tracking === 'cantidad' ? 'Materiales por cantidad' : 'Todos los controles';
@@ -1714,6 +1716,7 @@ function renderInventoryReportDocument(filters, model) {
     `<li><strong>Control:</strong> ${escapeHtml(trackingLabel)}</li>`,
     `<li><strong>Estado:</strong> ${escapeHtml(statusLabel)}</li>`,
     `<li><strong>Formato:</strong> ${escapeHtml(reportModeLabel)}</li>`,
+    `<li><strong>Orientación:</strong> ${escapeHtml(orientationLabel)}</li>`,
   ].join('');
   const stockTotals = model.totalsByUnit.length
     ? model.totalsByUnit.map(([unit, quantity]) => `${formatNumber(quantity)} ${escapeHtml(unit)}`).join(' · ')
@@ -1741,7 +1744,7 @@ function renderInventoryReportDocument(filters, model) {
       ${index === 0 ? `<td rowspan="${span}" class="report-stock-total"><strong>${formatNumber(item.total)} ${escapeHtml(unit)}</strong></td><td rowspan="${span}">${escapeHtml(inventoryReportStatus(item.tool))}</td>` : ''}
     </tr>`).join('')}</tbody>`;
   }).join('') : `<tbody><tr><td colspan="6" class="report-empty-row">No hay materiales por cantidad que coincidan con estos filtros.</td></tr></tbody>`;
-  return `<article class="inventory-report-document ${compact ? 'report-compact' : 'report-formal'}">
+  return `<article class="inventory-report-document ${compact ? 'report-compact' : 'report-formal'} report-page-${orientation}">
     <header class="inventory-report-header">
       <div class="inventory-report-brand"><span class="inventory-report-mark" aria-hidden="true">O</span><div><strong>OBRASTOCK</strong><small>Control de herramientas</small></div></div>
       <div class="inventory-report-heading"><p>${compact ? 'RESUMEN COMPACTO' : 'INFORME DE GESTIÓN'}</p><h1>Inventario actual</h1><span>Generado el ${escapeHtml(issued)}</span></div>
@@ -1760,12 +1763,13 @@ function renderInventoryReportDocument(filters, model) {
     <div class="inventory-report-footnote">ObraStock · Informe de situación actual del inventario</div>
   </article>`;
 }
-let inventoryReportFilterDraft = { query:'', locationId:'', tracking:'all', status:'active', mode:'formal' };
+let inventoryReportFilterDraft = { query:'', locationId:'', tracking:'all', status:'active', mode:'formal', orientation:'landscape' };
 function normalizeInventoryReportFilters(filters = {}) {
   const tracking = ['all','individual','cantidad'].includes(filters.tracking) ? filters.tracking : 'all';
   const status = ['active','inactive','all'].includes(filters.status) ? filters.status : 'active';
   const mode = ['formal','compact'].includes(filters.mode) ? filters.mode : 'formal';
-  return { query:String(filters.query ?? ''), locationId:String(filters.locationId ?? ''), tracking, status, mode };
+  const orientation = ['portrait','landscape'].includes(filters.orientation) ? filters.orientation : 'landscape';
+  return { query:String(filters.query ?? ''), locationId:String(filters.locationId ?? ''), tracking, status, mode, orientation };
 }
 function readInventoryReportFilterDraft(root = $('#modalRoot')) {
   return normalizeInventoryReportFilters({
@@ -1774,6 +1778,7 @@ function readInventoryReportFilterDraft(root = $('#modalRoot')) {
     tracking:$('#inventoryReportTracking', root)?.value || 'all',
     status:$('#inventoryReportStatus', root)?.value || 'active',
     mode:$('input[name="inventoryReportMode"]:checked', root)?.value || 'formal',
+    orientation:$('input[name="inventoryReportOrientation"]:checked', root)?.value || 'landscape',
   });
 }
 function rememberInventoryReportFilterDraft() {
@@ -1786,7 +1791,7 @@ function openInventoryReportModal(filters = inventoryReportFilterDraft) {
   const locations = sortLocationsForDisplay(state.locations || []);
   const locationOptionsMarkup = locations.map(location => `<option value="${escapeHtml(location.id)}" ${String(location.id) === selected.locationId ? 'selected' : ''}>${escapeHtml(location.name)}${location.active ? '' : ' · Inactiva'}</option>`).join('');
   const body = `<div class="inventory-report-setup">
-    <div class="callout inventory-report-callout"><strong>Informe imprimible</strong><span>Elige los filtros independientes del Inventario y el formato: formal y completo o compacto. La vista previa se abrirá en un segundo modal para revisarla e imprimirla o guardarla como PDF. El informe no modifica el libro.</span></div>
+    <div class="callout inventory-report-callout"><strong>Informe imprimible</strong><span>Elige los filtros independientes del Inventario, el formato del informe y la orientación de página vertical u horizontal. La vista previa se abrirá en un segundo modal para revisarla e imprimirla o guardarla como PDF. El informe no modifica el libro.</span></div>
     <div id="inventoryReportFilters" class="form-grid inventory-report-filters">
       <div class="form-field full"><label for="inventoryReportQuery">Buscar por código, nombre, categoría, marca, modelo o serie</label><input id="inventoryReportQuery" type="search" value="${escapeHtml(selected.query)}" placeholder="Deja vacío para incluir todos" autocomplete="off"></div>
       <div class="form-field"><label for="inventoryReportLocation">Localización</label><select id="inventoryReportLocation"><option value="" ${selected.locationId ? '' : 'selected'}>Todas las localizaciones</option>${locationOptionsMarkup}</select></div>
@@ -1796,18 +1801,35 @@ function openInventoryReportModal(filters = inventoryReportFilterDraft) {
         <label class="inventory-report-format-option"><input type="radio" name="inventoryReportMode" value="formal" ${selected.mode === 'formal' ? 'checked' : ''}><span><strong>Formal y completo</strong><small>Incluye el detalle de las herramientas individuales y los materiales desglosados por localización.</small></span></label>
         <label class="inventory-report-format-option"><input type="radio" name="inventoryReportMode" value="compact" ${selected.mode === 'compact' ? 'checked' : ''}><span><strong>Compacto</strong><small>Omite el detalle individual; mantiene el resumen, los materiales por localización y sus totales.</small></span></label>
       </div></fieldset></div>
+      <div class="form-field full"><fieldset class="inventory-report-format-fieldset"><legend>Orientación de las páginas</legend><div class="inventory-report-format-options">
+        <label class="inventory-report-format-option"><input type="radio" name="inventoryReportOrientation" value="portrait" ${selected.orientation === 'portrait' ? 'checked' : ''}><span><strong>Vertical</strong><small>A4 en formato vertical; puede ocupar más páginas.</small></span></label>
+        <label class="inventory-report-format-option"><input type="radio" name="inventoryReportOrientation" value="landscape" ${selected.orientation === 'landscape' ? 'checked' : ''}><span><strong>Horizontal</strong><small>A4 apaisado; mantiene la orientación actual predeterminada.</small></span></label>
+      </div></fieldset></div>
     </div>
   </div>`;
   const footerActions = `<button class="button button-primary" data-action="build-inventory-report" type="button">Generar vista previa</button>`;
   $('#inventoryReportPrintRoot').innerHTML = '';
   openModal({ title:'Generar informe de inventario', description:'Selecciona los criterios. Después podrás revisar el informe en una pantalla modal independiente antes de imprimirlo.', body, wide:true, footerActions });
 }
-function openInventoryReportPreviewModal(markup, recordCount, mode = 'formal') {
+function setInventoryReportPageOrientation(orientation = 'landscape') {
+  const pageOrientation = orientation === 'portrait' ? 'portrait' : 'landscape';
+  let pageStyle = document.getElementById('inventoryReportPageStyle');
+  if (!pageStyle) {
+    pageStyle = document.createElement('style');
+    pageStyle.id = 'inventoryReportPageStyle';
+    document.head.appendChild(pageStyle);
+  }
+  pageStyle.textContent = `@page{size:A4 ${pageOrientation};margin:13mm 12mm 17mm;@bottom-right{content:"Página " counter(page);color:#000;font-size:8pt}}`;
+}
+function openInventoryReportPreviewModal(markup, recordCount, mode = 'formal', orientation = 'landscape') {
+  const pageOrientation = orientation === 'portrait' ? 'portrait' : 'landscape';
+  const orientationLabel = pageOrientation === 'portrait' ? 'A4 vertical' : 'A4 horizontal';
+  setInventoryReportPageOrientation(pageOrientation);
   $('#inventoryReportPrintRoot').innerHTML = markup;
-  const body = `<div id="inventoryReportPreviewScreen" class="inventory-report-final-preview"><div class="inventory-report-final-preview-document">${markup}</div></div>`;
+  const body = `<div id="inventoryReportPreviewScreen" class="inventory-report-final-preview preview-${pageOrientation}"><div class="inventory-report-final-preview-document">${markup}</div></div>`;
   const footerActions = `<button class="button button-secondary" data-action="back-inventory-report-filters" type="button">Volver a filtros</button><button id="printInventoryReportBtn" class="button button-primary" data-action="print-inventory-report" type="button">Imprimir / Guardar PDF</button>`;
   const modeLabel = mode === 'compact' ? 'Informe compacto' : 'Informe formal y completo';
-  openModal({ title:'Vista previa del informe', description:`${modeLabel} · ${formatNumber(recordCount)} registros. Revísalo y, si es correcto, imprímelo o guárdalo como PDF desde aquí.`, body, wide:true, fullScreen:true, kicker:'INFORME DE INVENTARIO', footerActions });
+  openModal({ title:'Vista previa del informe', description:`${modeLabel} · ${orientationLabel} · ${formatNumber(recordCount)} registros. Revísalo y, si es correcto, imprímelo o guárdalo como PDF desde aquí.`, body, wide:true, fullScreen:true, kicker:'INFORME DE INVENTARIO', footerActions });
   $('#modalRoot .modal')?.classList.add('inventory-report-preview-modal');
 }
 async function generateInventoryReportPreview() {
@@ -1826,7 +1848,7 @@ async function generateInventoryReportPreview() {
     if (!workbookLoaded) throw new Error(loadError || 'No se pudo sincronizar el libro para generar el informe.');
     const model = buildInventoryReportModel(state.tools || [], filters, state.locations || []);
     const markup = renderInventoryReportDocument(filters, model);
-    openInventoryReportPreviewModal(markup, model.tools.length, filters.mode);
+    openInventoryReportPreviewModal(markup, model.tools.length, filters.mode, filters.orientation);
   } catch (error) {
     if ($('#inventoryReportFilters', $('#modalRoot')) !== filtersRoot) return;
     if (errorBox) { errorBox.textContent = error.message || 'No se pudo generar el informe.'; errorBox.classList.remove('hidden'); }
@@ -1836,10 +1858,12 @@ async function generateInventoryReportPreview() {
   }
 }
 function printInventoryReport() {
-  if (!$('#inventoryReportPrintRoot .inventory-report-document')) {
+  const report = $('#inventoryReportPrintRoot .inventory-report-document');
+  if (!report) {
     toast('Genera una vista previa antes de imprimir el informe.', 'error');
     return;
   }
+  setInventoryReportPageOrientation(report.classList.contains('report-page-portrait') ? 'portrait' : 'landscape');
   window.print();
 }
 function exportInventoryCsv() {
