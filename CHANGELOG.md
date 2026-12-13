@@ -1,6 +1,12 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # Registro de cambios de ObraStock PWA
 
+## 0.4.24 · 9 de diciembre de 2026
+
+- Sustituido el texto libre del informe por un selector de artículos de solo lectura y un botón **Elegir artículos**.
+- El botón abre una tabla modal de artículos que respetan localización, tipo y estado; cada fila tiene una casilla. Al aplicar la selección, sus nombres quedan disponibles en un desplegable y el informe incluye solo esos registros. Si no se selecciona ninguno, se incluyen todos los artículos que cumplan los demás filtros.
+- Se conserva la selección al volver a los filtros. No cambia el esquema XLSX 1.2 ni modifica Dropbox o los datos.
+
 ## 0.4.23 · 9 de diciembre de 2026
 
 - Ajustado el modo **Compacto**: ahora también lista cada herramienta individual en una fila breve con código, nombre, localización y estado. Omite marca/modelo/serie, responsable y fechas, y mantiene los materiales por localización con sus totales.

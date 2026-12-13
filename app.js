@@ -1658,6 +1658,7 @@ function selectInventoryReportTools(tools, filters = {}) {
   const locationId = String(filters.locationId || '');
   const tracking = filters.tracking || 'all';
   const status = filters.status || 'active';
+  const selectedIds = new Set((Array.isArray(filters.selectedToolIds) ? filters.selectedToolIds : []).map(String));
   return (tools || []).filter(tool => {
     const matchesText = !query || normalize([tool.code,tool.name,tool.category,tool.brand,tool.model,tool.serial].join(' ')).includes(query);
     const matchesLocation = !locationId || (tool.tracking_type === 'individual'
@@ -1665,7 +1666,8 @@ function selectInventoryReportTools(tools, filters = {}) {
       : Number((tool.stock_by_location || {})[locationId] || 0) > 0);
     const matchesTracking = tracking === 'all' || tool.tracking_type === tracking;
     const matchesStatus = status === 'all' || (status === 'active' ? !!tool.active : !tool.active);
-    return matchesText && matchesLocation && matchesTracking && matchesStatus;
+    const matchesSelection = !selectedIds.size || selectedIds.has(String(tool.id));
+    return matchesText && matchesLocation && matchesTracking && matchesStatus && matchesSelection;
   });
 }
 function inventoryReportStockRows(tool, locationId = '', locations = []) {
@@ -1709,9 +1711,10 @@ function renderInventoryReportDocument(filters, model) {
   const location = filters.locationId ? state.locations.find(item => String(item.id) === String(filters.locationId))?.name || 'Localización archivada' : 'Todas las localizaciones';
   const trackingLabel = filters.tracking === 'individual' ? 'Herramientas individuales' : filters.tracking === 'cantidad' ? 'Materiales por cantidad' : 'Todos los controles';
   const statusLabel = filters.status === 'inactive' ? 'Inactivos' : filters.status === 'all' ? 'Todos los estados' : 'Activos';
-  const queryLabel = String(filters.query || '').trim() || 'Sin filtro de texto';
+  const selectedToolIds = Array.isArray(filters.selectedToolIds) ? filters.selectedToolIds : [];
+  const articleSelectionLabel = selectedToolIds.length ? `${formatNumber(selectedToolIds.length)} artículos seleccionados` : 'Todos los artículos';
   const filterList = [
-    `<li><strong>Búsqueda:</strong> ${escapeHtml(queryLabel)}</li>`,
+    `<li><strong>Artículos:</strong> ${escapeHtml(articleSelectionLabel)}</li>`,
     `<li><strong>Localización:</strong> ${escapeHtml(location)}</li>`,
     `<li><strong>Control:</strong> ${escapeHtml(trackingLabel)}</li>`,
     `<li><strong>Estado:</strong> ${escapeHtml(statusLabel)}</li>`,
@@ -1771,37 +1774,57 @@ function renderInventoryReportDocument(filters, model) {
     <div class="inventory-report-footnote">ObraStock · Informe de situación actual del inventario</div>
   </article>`;
 }
-let inventoryReportFilterDraft = { query:'', locationId:'', tracking:'all', status:'active', mode:'formal', orientation:'landscape' };
+let inventoryReportFilterDraft = { query:'', locationId:'', tracking:'all', status:'active', mode:'formal', orientation:'landscape', selectedToolIds:[] };
 function normalizeInventoryReportFilters(filters = {}) {
   const tracking = ['all','individual','cantidad'].includes(filters.tracking) ? filters.tracking : 'all';
   const status = ['active','inactive','all'].includes(filters.status) ? filters.status : 'active';
   const mode = ['formal','compact'].includes(filters.mode) ? filters.mode : 'formal';
   const orientation = ['portrait','landscape'].includes(filters.orientation) ? filters.orientation : 'landscape';
-  return { query:String(filters.query ?? ''), locationId:String(filters.locationId ?? ''), tracking, status, mode, orientation };
+  const selectedToolIds = Array.isArray(filters.selectedToolIds)
+    ? [...new Set(filters.selectedToolIds.map(id => String(id ?? '')).filter(id => id !== ''))]
+    : [];
+  return { query:String(filters.query ?? ''), locationId:String(filters.locationId ?? ''), tracking, status, mode, orientation, selectedToolIds };
 }
 function readInventoryReportFilterDraft(root = $('#modalRoot')) {
+  let selectedToolIds = [];
+  try { selectedToolIds = JSON.parse($('#inventoryReportSelectedToolIds', root)?.value || '[]'); } catch (_) {}
   return normalizeInventoryReportFilters({
-    query:$('#inventoryReportQuery', root)?.value || '',
+    query:'',
     locationId:$('#inventoryReportLocation', root)?.value || '',
     tracking:$('#inventoryReportTracking', root)?.value || 'all',
     status:$('#inventoryReportStatus', root)?.value || 'active',
     mode:$('input[name="inventoryReportMode"]:checked', root)?.value || 'formal',
     orientation:$('input[name="inventoryReportOrientation"]:checked', root)?.value || 'landscape',
+    selectedToolIds,
   });
 }
 function rememberInventoryReportFilterDraft() {
   const filters = $('#inventoryReportFilters', $('#modalRoot'));
   if (filters) inventoryReportFilterDraft = readInventoryReportFilterDraft($('#modalRoot'));
 }
+function renderInventoryReportSelectionDropdown(selectedToolIds = []) {
+  const ids = (Array.isArray(selectedToolIds) ? selectedToolIds : []).map(String);
+  const selectedSet = new Set(ids);
+  const toolsById = new Map((state.tools || []).map(tool => [String(tool.id), tool]));
+  const selectedTools = ids.map(id => toolsById.get(id)).filter(Boolean);
+  const missingCount = ids.length - selectedTools.length;
+  const summary = ids.length ? `${formatNumber(ids.length)} ${ids.length === 1 ? 'artículo seleccionado' : 'artículos seleccionados'}` : 'Todos los artículos';
+  const list = ids.length
+    ? `<ul>${selectedTools.map(tool => `<li>${escapeHtml(`${tool.code ? `${tool.code} · ` : ''}${tool.name || 'Sin nombre'}`)}</li>`).join('')}${missingCount ? `<li>${formatNumber(missingCount)} artículo(s) ya no disponible(s)</li>` : ''}</ul>`
+    : '<p>Sin selección: se incluirán todos los artículos que cumplan los demás filtros.</p>';
+  return `<details class="inventory-report-selection-dropdown"><summary>${escapeHtml(summary)}</summary><div class="inventory-report-selection-dropdown-menu">${list}</div></details>`;
+}
 function openInventoryReportModal(filters = inventoryReportFilterDraft) {
   inventoryReportFilterDraft = normalizeInventoryReportFilters(filters);
   const selected = inventoryReportFilterDraft;
   const locations = sortLocationsForDisplay(state.locations || []);
   const locationOptionsMarkup = locations.map(location => `<option value="${escapeHtml(location.id)}" ${String(location.id) === selected.locationId ? 'selected' : ''}>${escapeHtml(location.name)}${location.active ? '' : ' · Inactiva'}</option>`).join('');
+  const selectionDropdownMarkup = renderInventoryReportSelectionDropdown(selected.selectedToolIds);
+  const selectedToolIdsValue = escapeHtml(JSON.stringify(selected.selectedToolIds));
   const body = `<div class="inventory-report-setup">
-    <div class="callout inventory-report-callout"><strong>Informe imprimible</strong><span>Elige los filtros independientes del Inventario, el formato del informe y la orientación de página vertical u horizontal. La vista previa se abrirá en un segundo modal para revisarla e imprimirla o guardarla como PDF. El informe no modifica el libro.</span></div>
+    <div class="callout inventory-report-callout"><strong>Informe imprimible</strong><span>Deja la selección de artículos vacía para incluir todos los que cumplan los filtros, o pulsa «Elegir artículos» para marcarlos en una tabla. Elige también el formato y la orientación; después podrás revisar e imprimir la vista previa. El informe no modifica el libro.</span></div>
     <div id="inventoryReportFilters" class="form-grid inventory-report-filters">
-      <div class="form-field full"><label for="inventoryReportQuery">Buscar por código, nombre, categoría, marca, modelo o serie</label><input id="inventoryReportQuery" type="search" value="${escapeHtml(selected.query)}" placeholder="Deja vacío para incluir todos" autocomplete="off"></div>
+      <div class="form-field full"><label>Buscar por código, nombre, categoría, marca, modelo o serie</label><div class="inventory-report-selection-row">${selectionDropdownMarkup}<button class="button button-secondary" data-action="select-inventory-report-items" type="button">Elegir artículos</button></div><input id="inventoryReportSelectedToolIds" type="hidden" value="${selectedToolIdsValue}"><small class="inventory-report-selection-help">El campo no admite escritura. Déjalo sin selección para incluir todos los artículos que cumplan los demás filtros.</small></div>
       <div class="form-field"><label for="inventoryReportLocation">Localización</label><select id="inventoryReportLocation"><option value="" ${selected.locationId ? '' : 'selected'}>Todas las localizaciones</option>${locationOptionsMarkup}</select></div>
       <div class="form-field"><label for="inventoryReportTracking">Tipo de control</label><select id="inventoryReportTracking"><option value="all" ${selected.tracking === 'all' ? 'selected' : ''}>Todos los controles</option><option value="individual" ${selected.tracking === 'individual' ? 'selected' : ''}>Herramientas individuales</option><option value="cantidad" ${selected.tracking === 'cantidad' ? 'selected' : ''}>Materiales por cantidad</option></select></div>
       <div class="form-field"><label for="inventoryReportStatus">Estado</label><select id="inventoryReportStatus"><option value="active" ${selected.status === 'active' ? 'selected' : ''}>Activos</option><option value="inactive" ${selected.status === 'inactive' ? 'selected' : ''}>Inactivos</option><option value="all" ${selected.status === 'all' ? 'selected' : ''}>Todos los estados</option></select></div>
@@ -1818,6 +1841,48 @@ function openInventoryReportModal(filters = inventoryReportFilterDraft) {
   const footerActions = `<button class="button button-primary" data-action="build-inventory-report" type="button">Generar vista previa</button>`;
   $('#inventoryReportPrintRoot').innerHTML = '';
   openModal({ title:'Generar informe de inventario', description:'Selecciona los criterios. Después podrás revisar el informe en una pantalla modal independiente antes de imprimirlo.', body, wide:true, footerActions });
+}
+function inventoryReportSelectionLocationLabel(tool, locationId = '') {
+  if (tool.tracking_type === 'individual') return tool.current_location_name || 'Sin ubicación';
+  return inventoryReportStockRows(tool, locationId, state.locations || [])
+    .map(row => `${formatNumber(row.quantity)} ${tool.unit || 'unidades'} · ${row.locationName}`)
+    .join(' / ');
+}
+function renderInventoryReportSelectionRows(tools, filters, selectedToolIds = []) {
+  if (!tools.length) return '<tr><td colspan="6" class="report-empty-row">No hay artículos que cumplan estos filtros.</td></tr>';
+  const selectedIds = new Set((Array.isArray(selectedToolIds) ? selectedToolIds : []).map(String));
+  return tools.map(tool => `<tr>
+    <td class="report-selection-check"><input type="checkbox" data-report-tool-id="${escapeHtml(tool.id)}" ${selectedIds.has(String(tool.id)) ? 'checked' : ''} aria-label="Incluir ${escapeHtml(tool.name || 'artículo sin nombre')}"></td>
+    <td class="report-code">${escapeHtml(tool.code || '—')}</td>
+    <td><strong>${escapeHtml(tool.name || 'Sin nombre')}</strong><small>${escapeHtml(tool.category || (tool.tracking_type === 'cantidad' ? 'Material por cantidad' : 'Sin categoría'))}</small></td>
+    <td>${tool.tracking_type === 'individual' ? 'Herramienta individual' : 'Material por cantidad'}</td>
+    <td>${escapeHtml(inventoryReportSelectionLocationLabel(tool, filters.locationId))}</td>
+    <td>${escapeHtml(inventoryReportStatus(tool))}</td>
+  </tr>`).join('');
+}
+function openInventoryReportSelectionModal() {
+  const modalRoot = $('#modalRoot');
+  if (!$('#inventoryReportFilters', modalRoot)) return;
+  inventoryReportFilterDraft = readInventoryReportFilterDraft(modalRoot);
+  const filters = inventoryReportFilterDraft;
+  const matchingTools = selectInventoryReportTools(state.tools || [], { ...filters, selectedToolIds:[] })
+    .sort((a, b) => normalize(a.name).localeCompare(normalize(b.name), 'es') || String(a.code || '').localeCompare(String(b.code || ''), 'es'));
+  const rows = renderInventoryReportSelectionRows(matchingTools, filters, filters.selectedToolIds);
+  const body = `<div class="inventory-report-selection-layout">
+    <div class="callout inventory-report-selection-callout"><strong>Selecciona artículos</strong><span>La tabla ya respeta Localización, Tipo de control y Estado. Marca los artículos que quieres incluir. Si no marcas ninguno, se incluirán todos los artículos que cumplan esos filtros.</span></div>
+    <div class="inventory-report-selection-count">${formatNumber(matchingTools.length)} ${matchingTools.length === 1 ? 'artículo coincide' : 'artículos coinciden'} con los filtros</div>
+    <div class="inventory-report-selection-table-wrap"><table id="inventoryReportSelectionTable" class="inventory-report-selection-table"><thead><tr><th>Incluir</th><th>Código</th><th>Artículo</th><th>Tipo</th><th>Localización / stock</th><th>Estado</th></tr></thead><tbody>${rows}</tbody></table></div>
+  </div>`;
+  const footerActions = `<button class="button button-secondary" data-action="back-inventory-report-selection" type="button">Volver a filtros</button><button class="button button-primary" data-action="apply-inventory-report-selection" type="button">Aplicar selección</button>`;
+  openModal({ title:'Seleccionar artículos del informe', description:'Marca con las casillas los artículos que quieres incluir. La lista se limita a los filtros que elegiste.', body, wide:true, fullScreen:true, kicker:'SELECCIÓN DEL INFORME', closeable:false, footerActions });
+  $('#modalRoot .modal')?.classList.add('inventory-report-selection-modal');
+}
+function applyInventoryReportSelection() {
+  const root = $('#inventoryReportSelectionTable');
+  if (!root) return;
+  const selectedToolIds = [...root.querySelectorAll('[data-report-tool-id]:checked')].map(input => input.dataset.reportToolId || '');
+  inventoryReportFilterDraft = normalizeInventoryReportFilters({ ...inventoryReportFilterDraft, selectedToolIds });
+  openInventoryReportModal(inventoryReportFilterDraft);
 }
 function setInventoryReportPageOrientation(orientation = 'landscape') {
   const pageOrientation = orientation === 'portrait' ? 'portrait' : 'landscape';
@@ -1928,6 +1993,9 @@ async function handleAction(action, id) {
     case 'reactivate-tool': openReactivateTool(id); break;
     case 'delete-tool': await deleteInactiveTool(id); break;
     case 'inventory-report': openInventoryReportModal(); break;
+    case 'select-inventory-report-items': openInventoryReportSelectionModal(); break;
+    case 'back-inventory-report-selection': openInventoryReportModal(inventoryReportFilterDraft); break;
+    case 'apply-inventory-report-selection': applyInventoryReportSelection(); break;
     case 'build-inventory-report': await generateInventoryReportPreview(); break;
     case 'back-inventory-report-filters': openInventoryReportModal(inventoryReportFilterDraft); break;
     case 'print-inventory-report': printInventoryReport(); break;

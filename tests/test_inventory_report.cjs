@@ -8,6 +8,9 @@ const css = fs.readFileSync(require.resolve('../style.css'), 'utf8');
 
 assert.match(app, /data-action="inventory-report"[^>]*>▤ Generar informe/, 'Inventario debe ofrecer la generación del informe.');
 assert.match(app, /case 'inventory-report': openInventoryReportModal\(\); break;/, 'La acción de informe debe abrir sus filtros.');
+assert.match(app, /case 'select-inventory-report-items': openInventoryReportSelectionModal\(\); break;/, 'El botón de artículos debe abrir la tabla de selección.');
+assert.match(app, /case 'back-inventory-report-selection': openInventoryReportModal\(inventoryReportFilterDraft\); break;/, 'La selección debe permitir volver a los filtros conservados.');
+assert.match(app, /case 'apply-inventory-report-selection': applyInventoryReportSelection\(\); break;/, 'La selección marcada debe aplicarse a los filtros del informe.');
 assert.match(app, /case 'build-inventory-report': await generateInventoryReportPreview\(\); break;/, 'La vista previa debe poder generarse desde el formulario.');
 assert.match(app, /case 'print-inventory-report': printInventoryReport\(\); break;/, 'La vista previa debe poder imprimirse o guardarse como PDF.');
 assert.match(app, /case 'back-inventory-report-filters': openInventoryReportModal\(inventoryReportFilterDraft\); break;/, 'La vista previa debe permitir volver a los filtros conservados.');
@@ -19,14 +22,26 @@ assert.ok(filtersModalStart >= 0 && previewModalStart > filtersModalStart && gen
 const filtersModalSource = app.slice(filtersModalStart, previewModalStart);
 const previewModalSource = app.slice(previewModalStart, generatePreviewStart);
 const generatePreviewSource = app.slice(generatePreviewStart, printReportStart);
+const selectionModalStart = app.indexOf('function openInventoryReportSelectionModal(');
+const selectionModalEnd = app.indexOf('function applyInventoryReportSelection(', selectionModalStart);
+assert.ok(selectionModalStart > filtersModalStart && selectionModalEnd > selectionModalStart, 'Debe existir un modal independiente para seleccionar artículos.');
+const selectionModalSource = app.slice(selectionModalStart, selectionModalEnd);
 assert.match(filtersModalSource, /data-action="build-inventory-report"/);
+assert.match(filtersModalSource, /data-action="select-inventory-report-items"/);
+assert.match(app, /function renderInventoryReportSelectionDropdown[\s\S]*inventory-report-selection-dropdown/, 'Los artículos seleccionados deben poder desplegarse en una lista de solo lectura.');
+assert.match(filtersModalSource, /selectionDropdownMarkup[\s\S]*id="inventoryReportSelectedToolIds" type="hidden"/);
+assert.doesNotMatch(filtersModalSource, /id="inventoryReportQuery"|type="search" value=/, 'El campo de artículos no debe permitir escritura libre.');
 assert.doesNotMatch(filtersModalSource, /inventoryReportPreviewScreen/, 'El formulario de filtros no debe contener la pantalla final de vista previa.');
+assert.match(app, /function renderInventoryReportSelectionRows[\s\S]*data-report-tool-id/, 'Cada registro de la tabla debe llevar su casilla con el ID del artículo.');
+assert.match(selectionModalSource, /inventoryReportSelectionTable[\s\S]*Localización \/ stock/, 'El modal de selección debe ofrecer una tabla con información del artículo.');
+assert.match(selectionModalSource, /selectedToolIds:\[\][\s\S]*renderInventoryReportSelectionRows/, 'La tabla debe mostrar todos los artículos que cumplen los otros filtros, no solo la selección previa.');
+assert.match(selectionModalSource, /Volver a filtros[\s\S]*Aplicar selección/, 'El modal de selección debe permitir volver o aplicar las casillas.');
 assert.match(previewModalSource, /inventoryReportPreviewScreen[\s\S]*fullScreen:true/, 'La vista previa debe abrirse en un segundo modal amplio.');
 assert.match(previewModalSource, /data-action="back-inventory-report-filters"[\s\S]*data-action="print-inventory-report"/, 'El segundo modal debe ofrecer volver a filtros e imprimir desde ahí.');
 assert.match(generatePreviewSource, /openInventoryReportPreviewModal\(markup, model\.tools\.length, filters\.mode, filters\.orientation\)/, 'Al generar, debe abrirse el modal independiente con el formato y la orientación elegidos.');
 assert.match(app, /inventoryReportFilterDraft = readInventoryReportFilterDraft/, 'Los filtros deben conservarse al volver desde la vista previa.');
 assert.match(app, /if \(\$\('#inventoryReportPreviewScreen'\)\) \$\('#inventoryReportPrintRoot'\)\.innerHTML = ''/, 'Cerrar la vista previa debe limpiar el documento preparado para imprimir.');
-assert.match(app, /id="inventoryReportQuery"[\s\S]*id="inventoryReportLocation"[\s\S]*id="inventoryReportTracking"[\s\S]*id="inventoryReportStatus"/, 'El informe debe tener filtros propios de texto, lugar, tipo y estado.');
+assert.match(app, /id="inventoryReportSelectedToolIds"[\s\S]*id="inventoryReportLocation"[\s\S]*id="inventoryReportTracking"[\s\S]*id="inventoryReportStatus"/, 'El informe debe conservar selección de artículos y filtros de lugar, tipo y estado.');
 assert.ok(filtersModalSource.includes('name="inventoryReportMode" value="formal"') && filtersModalSource.includes('name="inventoryReportMode" value="compact"'), 'El formulario debe permitir elegir entre formato formal y compacto.');
 assert.ok(filtersModalSource.includes('name="inventoryReportOrientation" value="portrait"') && filtersModalSource.includes('name="inventoryReportOrientation" value="landscape"'), 'El formulario debe permitir elegir página vertical u horizontal.');
 assert.match(app, /mode:\$\('input\[name="inventoryReportMode"\]:checked', root\)\?\.value \|\| 'formal'/, 'El modo del informe debe conservarse junto con los filtros.');
@@ -55,7 +70,7 @@ assert.match(css, /\.inventory-report-final-preview-document\{[^}]*min-width:0/,
 assert.match(css, /\.modal\.fullscreen\.inventory-report-preview-modal\{width:min\(1440px,calc\(100vw - 24px\)\)/, 'En pantallas grandes, el modal debe adaptarse al ancho útil del informe.');
 assert.match(css, /\.inventory-report-final-preview\.preview-portrait \.inventory-report-final-preview-document\{max-width:960px\}/, 'La vista previa vertical debe tener una anchura de página más estrecha.');
 assert.match(css, /report-page-portrait \.inventory-report-table\{font-size:6pt\}/, 'La tabla debe compactarse al imprimir en orientación vertical.');
-assert.match(app, /filtros independientes del Inventario[\s\S]*El informe no modifica el libro/, 'El informe debe explicar que sus filtros son independientes y no modifica datos.');
+assert.match(app, /Elige los filtros independientes del Inventario[\s\S]*El informe no modifica el libro|Deja la selección de artículos vacía[\s\S]*El informe no modifica el libro/, 'El informe debe explicar la selección de artículos y que no modifica datos.');
 assert.match(app, /function renderInventoryReportDocument[\s\S]*?Criterios del informe[\s\S]*?Herramientas individuales[\s\S]*?Materiales por cantidad[\s\S]*?Preparado por[\s\S]*?Revisado \/ recibido/, 'La impresión debe incluir encabezado formal, filtros, secciones y espacios de firma.');
 assert.match(app, /function printInventoryReport\(\)[\s\S]*?window\.print\(\)/, 'La acción debe invocar el diálogo nativo de impresión/PDF.');
 assert.match(index, /<div id="inventoryReportPrintRoot"><\/div>/, 'La página debe reservar un contenedor aislado para imprimir solo el informe.');
@@ -81,6 +96,7 @@ vm.runInNewContext(`${helperSource}\n${renderSource}\nglobalThis.reportHelpers =
 const { selectInventoryReportTools, inventoryReportStockRows, buildInventoryReportModel, renderInventoryReportDocument, normalizeInventoryReportFilters } = context.reportHelpers;
 assert.equal(normalizeInventoryReportFilters({ orientation:'portrait' }).orientation, 'portrait', 'La orientación elegida debe mantenerse en los filtros normalizados.');
 assert.equal(normalizeInventoryReportFilters({ orientation:'invalid' }).orientation, 'landscape', 'La orientación predeterminada o inválida debe conservar el formato horizontal.');
+assert.deepEqual(JSON.parse(JSON.stringify(normalizeInventoryReportFilters({ selectedToolIds:[1,'2',1,''] }).selectedToolIds)), ['1','2'], 'La selección debe normalizar IDs y quitar duplicados.');
 const tools = [
   { id:1, code:'H-01', name:'Martillo', category:'Manuales', brand:'Bosch', model:'GBH', serial:'Serie-H01', tracking_type:'individual', active:true, current_location_id:10, current_location_name:'Almacén', responsible:'Luis', due_date:'2026-12-12', expiry_date:'2027-12-01' },
   { id:2, code:'H-02', name:'Taladro', category:'Eléctrica', tracking_type:'individual', active:false, current_location_id:null },
@@ -91,6 +107,10 @@ const tools = [
 const locations = [{ id:10, name:'Almacén' }, { id:20, name:'Obra Norte' }];
 const active = buildInventoryReportModel(tools, { query:'', locationId:'', tracking:'all', status:'active' }, locations);
 assert.equal(active.tools.length, 3, 'El estado predeterminado del informe incluye solo fichas activas.');
+const allWithEmptySelection = buildInventoryReportModel(tools, { query:'', locationId:'', tracking:'all', status:'all', selectedToolIds:[] }, locations);
+assert.equal(allWithEmptySelection.tools.length, 5, 'Sin selección manual, la búsqueda vacía incluye todos los artículos que pasan los filtros.');
+const manualSelection = buildInventoryReportModel(tools, { query:'', locationId:'', tracking:'all', status:'all', selectedToolIds:[1,3] }, locations);
+assert.deepEqual(JSON.parse(JSON.stringify(manualSelection.tools.map(tool => tool.id))), [1,3], 'Con selección manual, el informe solo incluye las fichas marcadas.');
 assert.equal(active.individualTools.length, 1);
 assert.equal(active.quantityItems.length, 2);
 const activeScrews = active.quantityItems.find(item => item.tool.id === 3);
@@ -110,6 +130,9 @@ assert.equal(noStock[0].quantity, 0);
 context.state.locations = locations;
 const reportHtml = renderInventoryReportDocument({ query:'', locationId:'', tracking:'all', status:'active' }, active);
 assert.match(reportHtml, /Inventario actual[\s\S]*Criterios del informe[\s\S]*Herramientas individuales[\s\S]*Materiales por cantidad/);
+assert.ok(reportHtml.includes('Artículos:</strong> Todos los artículos'), 'El informe debe indicar que no se restringió la lista de artículos.');
+const selectedReportHtml = renderInventoryReportDocument({ query:'', locationId:'', tracking:'all', status:'all', selectedToolIds:['1','3'] }, manualSelection);
+assert.ok(selectedReportHtml.includes('Artículos:</strong> 2 artículos seleccionados'), 'El informe debe informar que se aplicó una selección manual.');
 assert.ok(reportHtml.includes('Almacén') && reportHtml.includes('Obra Norte'), 'El informe debe imprimir el desglose por nombre de localización.');
 assert.ok(reportHtml.includes('8 uds.'), 'El informe debe mostrar el total por unidad.');
 assert.ok(reportHtml.includes('Sin existencias'), 'El informe debe identificar materiales sin saldo.');
@@ -124,4 +147,4 @@ assert.ok(compactHtml.includes('H-01') && compactHtml.includes('Martillo') && co
 assert.ok(!compactHtml.includes('Bosch') && !compactHtml.includes('GBH') && !compactHtml.includes('Serie-H01') && !compactHtml.includes('Luis') && !compactHtml.includes('2026-12-12') && !compactHtml.includes('2027-12-01'), 'El formato compacto debe omitir los detalles ampliados de las herramientas individuales.');
 assert.ok(compactHtml.includes('Materiales por cantidad') && compactHtml.includes('Obra Norte') && compactHtml.includes('8 uds.'), 'El formato compacto debe conservar materiales por lugar y sus totales.');
 assert.ok(compactHtml.includes('Preparado por') && compactHtml.includes('Revisado / recibido'), 'El resumen compacto conserva los espacios de firma.');
-console.log('PASS: informe formal y compacto con listado individual breve, orientación A4 vertical/horizontal, filtros, stock por localización y vista previa adaptable.');
+console.log('PASS: selección manual de artículos, informe formal/compacto, orientación A4, filtros y stock por localización.');
