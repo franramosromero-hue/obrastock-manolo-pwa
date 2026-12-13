@@ -40,13 +40,19 @@ assert.match(previewModalSource, /inventoryReportPreviewScreen[\s\S]*fullScreen:
 assert.match(previewModalSource, /data-action="back-inventory-report-filters"[\s\S]*data-action="print-inventory-report"/, 'El segundo modal debe ofrecer volver a filtros e imprimir desde ahí.');
 assert.match(generatePreviewSource, /openInventoryReportPreviewModal\(markup, model\.tools\.length, filters\.mode, filters\.orientation\)/, 'Al generar, debe abrirse el modal independiente con el formato y la orientación elegidos.');
 assert.match(app, /inventoryReportFilterDraft = readInventoryReportFilterDraft/, 'Los filtros deben conservarse al volver desde la vista previa.');
-assert.match(app, /if \(\$\('#inventoryReportPreviewScreen'\)\) \$\('#inventoryReportPrintRoot'\)\.innerHTML = ''/, 'Cerrar la vista previa debe limpiar el documento preparado para imprimir.');
+assert.match(app, /if \(\$\('#inventoryReportPreviewScreen', modalRoot\)\) \$\('#inventoryReportPrintRoot'\)\.innerHTML = ''/, 'Cerrar la vista previa debe limpiar el documento preparado para imprimir.');
+const closeModalStart = app.indexOf('function closeModal(');
+const closeModalEnd = app.indexOf('function field(', closeModalStart);
+const closeModalSource = app.slice(closeModalStart, closeModalEnd);
+assert.match(closeModalSource, /isInventoryReportModal[\s\S]*inventoryReportFilterDraft = clearInventoryReportArticleSelection\(currentFilters\)/, 'Al cerrar filtros, selección o vista previa del informe se debe volver a Todos los artículos.');
 assert.match(app, /id="inventoryReportSelectedToolIds"[\s\S]*id="inventoryReportLocation"[\s\S]*id="inventoryReportTracking"[\s\S]*id="inventoryReportStatus"/, 'El informe debe conservar selección de artículos y filtros de lugar, tipo y estado.');
 assert.ok(filtersModalSource.includes('name="inventoryReportMode" value="formal"') && filtersModalSource.includes('name="inventoryReportMode" value="compact"'), 'El formulario debe permitir elegir entre formato formal y compacto.');
 assert.ok(filtersModalSource.includes('name="inventoryReportOrientation" value="portrait"') && filtersModalSource.includes('name="inventoryReportOrientation" value="landscape"'), 'El formulario debe permitir elegir página vertical u horizontal.');
-assert.match(app, /mode:\$\('input\[name="inventoryReportMode"\]:checked', root\)\?\.value \|\| 'formal'/, 'El modo del informe debe conservarse junto con los filtros.');
-assert.match(app, /orientation:\$\('input\[name="inventoryReportOrientation"\]:checked', root\)\?\.value \|\| 'landscape'/, 'La orientación debe conservarse en los filtros y usar horizontal por defecto.');
-assert.match(app, /const orientation = \['portrait','landscape'\]\.includes\(filters\.orientation\) \? filters\.orientation : 'landscape'/, 'La orientación debe normalizarse a vertical u horizontal y mantener horizontal por defecto.');
+assert.match(app, /let inventoryReportFilterDraft = \{[^}]*mode:'compact', orientation:'portrait'/, 'El modo Compacto y la orientación Vertical deben ser los valores iniciales.');
+assert.match(app, /mode:\$\('input\[name="inventoryReportMode"\]:checked', root\)\?\.value \|\| 'compact'/, 'El modo Compacto debe ser la opción predeterminada al leer los filtros.');
+assert.match(app, /orientation:\$\('input\[name="inventoryReportOrientation"\]:checked', root\)\?\.value \|\| 'portrait'/, 'La orientación Vertical debe ser la opción predeterminada al leer los filtros.');
+assert.match(app, /const mode = \['formal','compact'\]\.includes\(filters\.mode\) \? filters\.mode : 'compact'/, 'El modo predeterminado o inválido debe normalizarse a Compacto.');
+assert.match(app, /const orientation = \['portrait','landscape'\]\.includes\(filters\.orientation\) \? filters\.orientation : 'portrait'/, 'La orientación predeterminada o inválida debe normalizarse a Vertical.');
 assert.ok(app.includes('@page{size:A4 ${pageOrientation};margin:13mm 12mm 17mm;'), 'La impresión debe aplicar dinámicamente el tamaño de página A4 elegido.');
 const orientationStart = app.indexOf('function setInventoryReportPageOrientation(');
 const orientationEnd = app.indexOf('function openInventoryReportPreviewModal(', orientationStart);
@@ -74,7 +80,7 @@ assert.match(app, /Elige los filtros independientes del Inventario[\s\S]*El info
 assert.match(app, /function renderInventoryReportDocument[\s\S]*?Criterios del informe[\s\S]*?Herramientas individuales[\s\S]*?Materiales por cantidad[\s\S]*?Preparado por[\s\S]*?Revisado \/ recibido/, 'La impresión debe incluir encabezado formal, filtros, secciones y espacios de firma.');
 assert.match(app, /function printInventoryReport\(\)[\s\S]*?window\.print\(\)/, 'La acción debe invocar el diálogo nativo de impresión/PDF.');
 assert.match(index, /<div id="inventoryReportPrintRoot"><\/div>/, 'La página debe reservar un contenedor aislado para imprimir solo el informe.');
-assert.match(css, /@page\{size:A4 landscape/, 'El informe debe usar una página A4 horizontal adecuada para sus columnas.');
+assert.match(css, /@page\{size:A4 portrait/, 'El tamaño de página predeterminado debe ser A4 vertical.');
 assert.match(css, /@bottom-right\{content:"Página "\s*counter\(page\)/, 'La hoja impresa debe intentar incluir la numeración de página.');
 assert.match(css, /@media print\{[\s\S]*?body>:not\(#inventoryReportPrintRoot\)[\s\S]*?#inventoryReportPrintRoot\{display:block/, 'Al imprimir, la hoja debe mostrar el informe y ocultar el resto de la aplicación.');
 
@@ -92,11 +98,19 @@ const context = {
   formatNumber(value) { return String(value ?? 0); },
   state:{ locations:[] },
 };
-vm.runInNewContext(`${helperSource}\n${renderSource}\nglobalThis.reportHelpers = { selectInventoryReportTools, inventoryReportStockRows, buildInventoryReportModel, renderInventoryReportDocument, normalizeInventoryReportFilters };`, context, { filename:'inventory-report-helpers.js' });
-const { selectInventoryReportTools, inventoryReportStockRows, buildInventoryReportModel, renderInventoryReportDocument, normalizeInventoryReportFilters } = context.reportHelpers;
+vm.runInNewContext(`${helperSource}\n${renderSource}\nglobalThis.reportHelpers = { selectInventoryReportTools, inventoryReportStockRows, buildInventoryReportModel, renderInventoryReportDocument, normalizeInventoryReportFilters, clearInventoryReportArticleSelection };`, context, { filename:'inventory-report-helpers.js' });
+const { selectInventoryReportTools, inventoryReportStockRows, buildInventoryReportModel, renderInventoryReportDocument, normalizeInventoryReportFilters, clearInventoryReportArticleSelection } = context.reportHelpers;
+assert.equal(normalizeInventoryReportFilters({}).mode, 'compact', 'El modo Compacto debe ser el predeterminado.');
+assert.equal(normalizeInventoryReportFilters({}).orientation, 'portrait', 'La orientación Vertical debe ser la predeterminada.');
 assert.equal(normalizeInventoryReportFilters({ orientation:'portrait' }).orientation, 'portrait', 'La orientación elegida debe mantenerse en los filtros normalizados.');
-assert.equal(normalizeInventoryReportFilters({ orientation:'invalid' }).orientation, 'landscape', 'La orientación predeterminada o inválida debe conservar el formato horizontal.');
+assert.equal(normalizeInventoryReportFilters({ orientation:'invalid' }).orientation, 'portrait', 'La orientación predeterminada o inválida debe ser A4 vertical.');
+assert.equal(normalizeInventoryReportFilters({ mode:'invalid' }).mode, 'compact', 'El modo predeterminado o inválido debe ser compacto.');
 assert.deepEqual(JSON.parse(JSON.stringify(normalizeInventoryReportFilters({ selectedToolIds:[1,'2',1,''] }).selectedToolIds)), ['1','2'], 'La selección debe normalizar IDs y quitar duplicados.');
+const resetArticleSelection = clearInventoryReportArticleSelection({ locationId:'10', tracking:'cantidad', status:'inactive', mode:'formal', orientation:'landscape', selectedToolIds:['1','2'] });
+assert.deepEqual(JSON.parse(JSON.stringify(resetArticleSelection.selectedToolIds)), [], 'Al cerrar el informe, se debe limpiar la selección manual de artículos.');
+assert.equal(resetArticleSelection.locationId, '10');
+assert.equal(resetArticleSelection.mode, 'formal', 'Al limpiar artículos se conservan los demás criterios.');
+assert.equal(resetArticleSelection.orientation, 'landscape', 'Al limpiar artículos se conserva la orientación elegida.');
 const tools = [
   { id:1, code:'H-01', name:'Martillo', category:'Manuales', brand:'Bosch', model:'GBH', serial:'Serie-H01', tracking_type:'individual', active:true, current_location_id:10, current_location_name:'Almacén', responsible:'Luis', due_date:'2026-12-12', expiry_date:'2027-12-01' },
   { id:2, code:'H-02', name:'Taladro', category:'Eléctrica', tracking_type:'individual', active:false, current_location_id:null },
@@ -136,8 +150,9 @@ assert.ok(selectedReportHtml.includes('Artículos:</strong> 2 artículos selecci
 assert.ok(reportHtml.includes('Almacén') && reportHtml.includes('Obra Norte'), 'El informe debe imprimir el desglose por nombre de localización.');
 assert.ok(reportHtml.includes('8 uds.'), 'El informe debe mostrar el total por unidad.');
 assert.ok(reportHtml.includes('Sin existencias'), 'El informe debe identificar materiales sin saldo.');
-assert.ok(reportHtml.includes('Preparado por') && reportHtml.includes('Revisado / recibido'), 'El informe formal debe incluir espacios de firma.');
-assert.ok(reportHtml.includes('report-page-landscape') && reportHtml.includes('Orientación:</strong> Horizontal (A4)'), 'El formato predeterminado mantiene la página A4 horizontal.');
+assert.ok(reportHtml.includes('Preparado por') && reportHtml.includes('Revisado / recibido'), 'El informe debe incluir espacios de firma.');
+assert.ok(reportHtml.includes('report-compact') && reportHtml.includes('Formato:</strong> Compacto'), 'El formato predeterminado del informe debe ser compacto.');
+assert.ok(reportHtml.includes('report-page-portrait') && reportHtml.includes('Orientación:</strong> Vertical (A4)'), 'La orientación predeterminada debe ser A4 vertical.');
 const portraitHtml = renderInventoryReportDocument({ query:'', locationId:'', tracking:'all', status:'active', mode:'formal', orientation:'portrait' }, active);
 assert.ok(portraitHtml.includes('report-page-portrait') && portraitHtml.includes('Orientación:</strong> Vertical (A4)'), 'El informe debe reflejar la orientación A4 vertical elegida.');
 const compactHtml = renderInventoryReportDocument({ query:'', locationId:'', tracking:'all', status:'active', mode:'compact' }, active);

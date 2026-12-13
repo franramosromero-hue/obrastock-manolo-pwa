@@ -4,13 +4,13 @@
 
 Este paquete es una web estática: no requiere servidor de aplicación, Python ni base de datos. Se puede guardar en un repositorio **público** (por ejemplo, GitHub) y activar GitHub Pages. Publica el contenido de esta carpeta como sitio; conserva las rutas relativas, `vendor/`, iconos, `manifest.webmanifest` y `sw.js`.
 
-### Actualizar una instalación publicada a 0.4.24
+### Actualizar una instalación publicada a 0.4.25
 
 Sustituye el contenido publicado por todos los archivos de este paquete, conservando las rutas relativas, incluida la carpeta `vendor/`; no publiques solo `index.html`. Si GitHub Pages y Dropbox ya están configurados, no vuelvas a configurar OAuth ni cambies la App Key. Espera a que termine el despliegue y abre ObraStock desde el icono instalado. La aplicación comprueba el service worker al arrancar y debe recargarse una vez si activa una versión nueva, después de completar la carga inicial. Esta actualización solo renueva archivos propios de la interfaz: no modifica el XLSX, Dropbox, adjuntos, permisos ni preferencias locales.
 
 Si el control **Generar informe** sigue sin aparecer tras abrir la versión publicada, usa **Configuración → Limpiar caché de ObraStock y recargar** con Internet. La acción borra únicamente cachés que empiezan por `obrastock-pwa-`, descarga el shell completo antes de sustituir la caché activa y no toca los datos de Dropbox ni las cachés de otras aplicaciones del mismo origen. Si persiste, anota el dispositivo, sistema operativo, navegador y URL publicada para reproducir el caso.
 
-La versión 0.4.24 sustituye la búsqueda escrita del informe por un campo de solo lectura y **Elegir artículos**: abre una tabla modal con casillas que ya respeta Localización, Tipo y Estado. Sin selección se incluyen todos los artículos permitidos; al aplicar una selección, se enumeran en un desplegable y solo esos registros pasan al informe. La selección se mantiene al volver a filtros. Conserva el formato compacto con filas individuales resumidas, orientación A4 vertical/horizontal, el flujo de dos modales y el informe de solo lectura; no cambia el XLSX 1.2. Antes de publicar, ejecuta las pruebas con datos sintéticos; no edites el XLSX a la vez desde Numbers/Excel y ObraStock.
+La versión 0.4.25 mantiene el selector de artículos de 0.4.24 y abre **Generar informe** con **Compacto** y **Vertical (A4)** preseleccionados. Al cerrar el flujo del informe, se borra la selección manual y vuelve **Todos los artículos**; al volver a filtros desde la tabla o la vista previa durante el mismo flujo, la selección se conserva. No cambia el XLSX 1.2 ni los datos de Dropbox. Antes de publicar, ejecuta las pruebas con datos sintéticos; no edites el XLSX a la vez desde Numbers/Excel y ObraStock.
 
 **Licencia del proyecto:** el código de ObraStock se ofrece bajo `AGPL-3.0-or-later`. El paquete incluye el texto oficial en `LICENSE`, el aviso en `COPYRIGHT` y una página `source.html` enlazada desde la interfaz. La licencia de SheetJS que está en `vendor/` sigue siendo Apache 2.0 y conserva su aviso independiente. La AGPL cubre el software, no el inventario privado, los adjuntos ni los tokens de Dropbox.
 

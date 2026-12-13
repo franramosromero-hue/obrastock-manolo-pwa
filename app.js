@@ -967,8 +967,15 @@ function openModal({ title, description = '', body = '', submitText = 'Guardar',
   }
 }
 function closeModal() {
-  if ($('#inventoryReportPreviewScreen')) $('#inventoryReportPrintRoot').innerHTML = '';
-  $('#modalRoot').innerHTML = '';
+  const modalRoot = $('#modalRoot');
+  const reportFiltersRoot = $('#inventoryReportFilters', modalRoot);
+  const isInventoryReportModal = Boolean(reportFiltersRoot || $('#inventoryReportSelectionTable', modalRoot) || $('#inventoryReportPreviewScreen', modalRoot));
+  if (isInventoryReportModal) {
+    const currentFilters = reportFiltersRoot ? readInventoryReportFilterDraft(modalRoot) : inventoryReportFilterDraft;
+    inventoryReportFilterDraft = clearInventoryReportArticleSelection(currentFilters);
+  }
+  if ($('#inventoryReportPreviewScreen', modalRoot)) $('#inventoryReportPrintRoot').innerHTML = '';
+  modalRoot.innerHTML = '';
   document.body.classList.remove('modal-root-open');
   modalCanClose = true;
   accessGateOpen = false;
@@ -1703,9 +1710,10 @@ function inventoryReportStatus(tool) {
   return 'Activa';
 }
 function renderInventoryReportDocument(filters, model) {
+  filters = normalizeInventoryReportFilters(filters);
   const compact = filters.mode === 'compact';
   const reportModeLabel = compact ? 'Compacto' : 'Formal y completo';
-  const orientation = filters.orientation === 'portrait' ? 'portrait' : 'landscape';
+  const orientation = filters.orientation;
   const orientationLabel = orientation === 'portrait' ? 'Vertical (A4)' : 'Horizontal (A4)';
   const issued = new Intl.DateTimeFormat('es-ES', { dateStyle:'long', timeStyle:'short' }).format(new Date());
   const location = filters.locationId ? state.locations.find(item => String(item.id) === String(filters.locationId))?.name || 'Localización archivada' : 'Todas las localizaciones';
@@ -1774,16 +1782,19 @@ function renderInventoryReportDocument(filters, model) {
     <div class="inventory-report-footnote">ObraStock · Informe de situación actual del inventario</div>
   </article>`;
 }
-let inventoryReportFilterDraft = { query:'', locationId:'', tracking:'all', status:'active', mode:'formal', orientation:'landscape', selectedToolIds:[] };
+let inventoryReportFilterDraft = { query:'', locationId:'', tracking:'all', status:'active', mode:'compact', orientation:'portrait', selectedToolIds:[] };
 function normalizeInventoryReportFilters(filters = {}) {
   const tracking = ['all','individual','cantidad'].includes(filters.tracking) ? filters.tracking : 'all';
   const status = ['active','inactive','all'].includes(filters.status) ? filters.status : 'active';
-  const mode = ['formal','compact'].includes(filters.mode) ? filters.mode : 'formal';
-  const orientation = ['portrait','landscape'].includes(filters.orientation) ? filters.orientation : 'landscape';
+  const mode = ['formal','compact'].includes(filters.mode) ? filters.mode : 'compact';
+  const orientation = ['portrait','landscape'].includes(filters.orientation) ? filters.orientation : 'portrait';
   const selectedToolIds = Array.isArray(filters.selectedToolIds)
     ? [...new Set(filters.selectedToolIds.map(id => String(id ?? '')).filter(id => id !== ''))]
     : [];
   return { query:String(filters.query ?? ''), locationId:String(filters.locationId ?? ''), tracking, status, mode, orientation, selectedToolIds };
+}
+function clearInventoryReportArticleSelection(filters) {
+  return normalizeInventoryReportFilters({ ...(filters || {}), selectedToolIds:[] });
 }
 function readInventoryReportFilterDraft(root = $('#modalRoot')) {
   let selectedToolIds = [];
@@ -1793,8 +1804,8 @@ function readInventoryReportFilterDraft(root = $('#modalRoot')) {
     locationId:$('#inventoryReportLocation', root)?.value || '',
     tracking:$('#inventoryReportTracking', root)?.value || 'all',
     status:$('#inventoryReportStatus', root)?.value || 'active',
-    mode:$('input[name="inventoryReportMode"]:checked', root)?.value || 'formal',
-    orientation:$('input[name="inventoryReportOrientation"]:checked', root)?.value || 'landscape',
+    mode:$('input[name="inventoryReportMode"]:checked', root)?.value || 'compact',
+    orientation:$('input[name="inventoryReportOrientation"]:checked', root)?.value || 'portrait',
     selectedToolIds,
   });
 }
@@ -1834,7 +1845,7 @@ function openInventoryReportModal(filters = inventoryReportFilterDraft) {
       </div></fieldset></div>
       <div class="form-field full"><fieldset class="inventory-report-format-fieldset"><legend>Orientación de las páginas</legend><div class="inventory-report-format-options">
         <label class="inventory-report-format-option"><input type="radio" name="inventoryReportOrientation" value="portrait" ${selected.orientation === 'portrait' ? 'checked' : ''}><span><strong>Vertical</strong><small>A4 en formato vertical; puede ocupar más páginas.</small></span></label>
-        <label class="inventory-report-format-option"><input type="radio" name="inventoryReportOrientation" value="landscape" ${selected.orientation === 'landscape' ? 'checked' : ''}><span><strong>Horizontal</strong><small>A4 apaisado; mantiene la orientación actual predeterminada.</small></span></label>
+        <label class="inventory-report-format-option"><input type="radio" name="inventoryReportOrientation" value="landscape" ${selected.orientation === 'landscape' ? 'checked' : ''}><span><strong>Horizontal</strong><small>A4 apaisado; ofrece más anchura para las tablas.</small></span></label>
       </div></fieldset></div>
     </div>
   </div>`;
@@ -1884,8 +1895,8 @@ function applyInventoryReportSelection() {
   inventoryReportFilterDraft = normalizeInventoryReportFilters({ ...inventoryReportFilterDraft, selectedToolIds });
   openInventoryReportModal(inventoryReportFilterDraft);
 }
-function setInventoryReportPageOrientation(orientation = 'landscape') {
-  const pageOrientation = orientation === 'portrait' ? 'portrait' : 'landscape';
+function setInventoryReportPageOrientation(orientation = 'portrait') {
+  const pageOrientation = orientation === 'landscape' ? 'landscape' : 'portrait';
   let pageStyle = document.getElementById('inventoryReportPageStyle');
   if (!pageStyle) {
     pageStyle = document.createElement('style');
@@ -1894,8 +1905,8 @@ function setInventoryReportPageOrientation(orientation = 'landscape') {
   }
   pageStyle.textContent = `@page{size:A4 ${pageOrientation};margin:13mm 12mm 17mm;@bottom-right{content:"Página " counter(page);color:#000;font-size:8pt}}`;
 }
-function openInventoryReportPreviewModal(markup, recordCount, mode = 'formal', orientation = 'landscape') {
-  const pageOrientation = orientation === 'portrait' ? 'portrait' : 'landscape';
+function openInventoryReportPreviewModal(markup, recordCount, mode = 'compact', orientation = 'portrait') {
+  const pageOrientation = orientation === 'landscape' ? 'landscape' : 'portrait';
   const orientationLabel = pageOrientation === 'portrait' ? 'A4 vertical' : 'A4 horizontal';
   setInventoryReportPageOrientation(pageOrientation);
   $('#inventoryReportPrintRoot').innerHTML = markup;

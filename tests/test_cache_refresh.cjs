@@ -62,7 +62,8 @@ assert.doesNotMatch(appSource, /(?:localStorage|sessionStorage)\.clear\s*\(/, 'L
   storedCaches.set('obrastock-pwa-v0.4.20', new Map([[`${root}app.js?v=0.4.20`, new Response('previous app')]]));
   storedCaches.set('obrastock-pwa-v0.4.21', new Map([[`${root}app.js?v=0.4.21`, new Response('previous app')]]));
   storedCaches.set('obrastock-pwa-v0.4.22', new Map([[`${root}app.js?v=0.4.22`, new Response('previous app')]]));
-  storedCaches.set('obrastock-pwa-v0.4.23', new Map([[`${root}app.js?v=0.4.23`, new Response('current previous app')]]));
+  storedCaches.set('obrastock-pwa-v0.4.23', new Map([[`${root}app.js?v=0.4.23`, new Response('previous app')]]));
+  storedCaches.set('obrastock-pwa-v0.4.24', new Map([[`${root}app.js?v=0.4.24`, new Response('current previous app')]]));
   storedCaches.set('cache-de-otro-sitio', new Map([[`${root}otra-app.js`, new Response('no tocar')]]));
   const self = {
     location:{ href:`${root}sw.js`, origin:'https://example.test' },
@@ -85,7 +86,7 @@ assert.doesNotMatch(appSource, /(?:localStorage|sessionStorage)\.clear\s*\(/, 'L
   await messageLifetime;
   assert.equal(replies.length, 1);
   assert.equal(replies[0].ok, true, replies[0].error || 'La renovación debe completarse.');
-  assert.ok(storedCaches.has('obrastock-pwa-v0.4.24'), 'La caché actual de ObraStock debe reconstruirse.');
+  assert.ok(storedCaches.has('obrastock-pwa-v0.4.25'), 'La caché actual de ObraStock debe reconstruirse.');
   assert.ok(storedCaches.has('cache-de-otro-sitio'), 'La caché de otra aplicación no debe borrarse.');
   assert.equal(storedCaches.has('obrastock-pwa-v0.4.14'), false, 'La caché antigua de ObraStock debe eliminarse.');
   assert.equal(storedCaches.has('obrastock-pwa-v0.4.15'), false, 'La caché antigua de ObraStock debe eliminarse.');
@@ -97,10 +98,11 @@ assert.doesNotMatch(appSource, /(?:localStorage|sessionStorage)\.clear\s*\(/, 'L
   assert.equal(storedCaches.has('obrastock-pwa-v0.4.21'), false, 'La caché antigua de ObraStock debe eliminarse.');
   assert.equal(storedCaches.has('obrastock-pwa-v0.4.22'), false, 'La caché antigua de ObraStock debe eliminarse.');
   assert.equal(storedCaches.has('obrastock-pwa-v0.4.23'), false, 'La caché de la versión anterior debe eliminarse.');
-  const current = storedCaches.get('obrastock-pwa-v0.4.24');
+  assert.equal(storedCaches.has('obrastock-pwa-v0.4.24'), false, 'La caché de la versión anterior debe eliminarse.');
+  const current = storedCaches.get('obrastock-pwa-v0.4.25');
   assert.ok(current.has(`${root}index.html`));
-  assert.ok(current.has(`${root}app.js?v=0.4.24`));
-  assert.ok(current.has(`${root}style.css?v=0.4.24`));
+  assert.ok(current.has(`${root}app.js?v=0.4.25`));
+  assert.ok(current.has(`${root}style.css?v=0.4.25`));
   assert.ok(requests.length > 0 && requests.every(item => item.cache === 'reload'), 'Los recursos deben descargarse saltándose la caché HTTP del navegador.');
   assert.equal([...storedCaches.keys()].some(name => name.startsWith('obrastock-pwa-refresh-')), false, 'No debe dejar cachés temporales de renovación.');
   console.log('PASS: el botón renueva los archivos versionados de ObraStock, retira cachés antiguas propias y conserva las cachés de otros sitios.');

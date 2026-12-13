@@ -1,6 +1,12 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # Registro de cambios de ObraStock PWA
 
+## 0.4.25 · 9 de diciembre de 2026
+
+- El formulario de **Generar informe** abre con **Compacto** y **Vertical (A4)** preseleccionados; se mantienen las opciones Formal y Horizontal.
+- Al cerrar el flujo del informe se borra la selección manual de artículos: al volver a abrir, el desplegable muestra **Todos los artículos**. Volver a filtros desde la tabla o la vista previa sigue conservando la selección durante el mismo flujo.
+- El cambio solo afecta a la interfaz y a los valores iniciales; no modifica el esquema XLSX 1.2 ni los datos de Dropbox.
+
 ## 0.4.24 · 9 de diciembre de 2026
 
 - Sustituido el texto libre del informe por un selector de artículos de solo lectura y un botón **Elegir artículos**.
