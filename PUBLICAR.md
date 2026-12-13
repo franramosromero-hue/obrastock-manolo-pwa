@@ -4,13 +4,13 @@
 
 Este paquete es una web estática: no requiere servidor de aplicación, Python ni base de datos. Se puede guardar en un repositorio **público** (por ejemplo, GitHub) y activar GitHub Pages. Publica el contenido de esta carpeta como sitio; conserva las rutas relativas, `vendor/`, iconos, `manifest.webmanifest` y `sw.js`.
 
-### Actualizar una instalación publicada a 0.4.25
+### Preparar una instalación para 0.4.26
 
-Sustituye el contenido publicado por todos los archivos de este paquete, conservando las rutas relativas, incluida la carpeta `vendor/`; no publiques solo `index.html`. Si GitHub Pages y Dropbox ya están configurados, no vuelvas a configurar OAuth ni cambies la App Key. Espera a que termine el despliegue y abre ObraStock desde el icono instalado. La aplicación comprueba el service worker al arrancar y debe recargarse una vez si activa una versión nueva, después de completar la carga inicial. Esta actualización solo renueva archivos propios de la interfaz: no modifica el XLSX, Dropbox, adjuntos, permisos ni preferencias locales.
+Sustituye el contenido publicado por todos los archivos de este paquete, conservando las rutas relativas, incluida la carpeta `vendor/`; no publiques solo `index.html`. Si GitHub Pages y Dropbox ya están configurados, no vuelvas a configurar OAuth ni cambies la App Key. Espera a que termine el despliegue y abre ObraStock desde el icono instalado. La aplicación comprueba el service worker al arrancar y debe recargarse una vez si activa una versión nueva, después de completar la carga inicial. Esta actualización añade una columna a `Adjuntos`; protege primero el libro mediante copia de seguridad y no lo edites a la vez desde Numbers/Excel y ObraStock.
 
-Si el control **Generar informe** sigue sin aparecer tras abrir la versión publicada, usa **Configuración → Limpiar caché de ObraStock y recargar** con Internet. La acción borra únicamente cachés que empiezan por `obrastock-pwa-`, descarga el shell completo antes de sustituir la caché activa y no toca los datos de Dropbox ni las cachés de otras aplicaciones del mismo origen. Si persiste, anota el dispositivo, sistema operativo, navegador y URL publicada para reproducir el caso.
+Si el control **Generar informe** no aparece tras abrir la versión publicada, usa **Configuración → Limpiar caché de ObraStock y recargar** con Internet. La acción borra únicamente cachés que empiezan por `obrastock-pwa-`, descarga el shell completo antes de sustituir la caché activa y no toca los datos de Dropbox ni las cachés de otras aplicaciones del mismo origen. Si persiste, anota el dispositivo, sistema operativo, navegador y URL publicada para reproducir el caso.
 
-La versión 0.4.25 mantiene el selector de artículos de 0.4.24 y abre **Generar informe** con **Compacto** y **Vertical (A4)** preseleccionados. Al cerrar el flujo del informe, se borra la selección manual y vuelve **Todos los artículos**; al volver a filtros desde la tabla o la vista previa durante el mismo flujo, la selección se conserva. No cambia el XLSX 1.2 ni los datos de Dropbox. Antes de publicar, ejecuta las pruebas con datos sintéticos; no edites el XLSX a la vez desde Numbers/Excel y ObraStock.
+La versión 0.4.26 añade una **Ficha técnica PDF vigente** reemplazable y un historial ilimitado de revisiones con fecha de realización obligatoria. Conserva los manuales e imágenes existentes y reutiliza el visor PDF de la app. El esquema XLSX pasa a 1.3 mediante la columna `performed_date` en `Adjuntos`; los libros anteriores sin esa columna siguen siendo legibles y se amplían al guardarse con la nueva app. En el informe se mantienen **Compacto** y **Vertical (A4)** como valores iniciales, y al cerrar el flujo se limpia la selección manual de artículos.
 
 **Licencia del proyecto:** el código de ObraStock se ofrece bajo `AGPL-3.0-or-later`. El paquete incluye el texto oficial en `LICENSE`, el aviso en `COPYRIGHT` y una página `source.html` enlazada desde la interfaz. La licencia de SheetJS que está en `vendor/` sigue siendo Apache 2.0 y conserva su aviso independiente. La AGPL cubre el software, no el inventario privado, los adjuntos ni los tokens de Dropbox.
 
@@ -56,6 +56,7 @@ node tests/test_service_worker.cjs
 node tests/test_import_notice.cjs
 node tests/test_cache_refresh.cjs
 node tests/test_destructive_actions_ui.cjs
+node tests/test_technical_sheet_reviews_ui.cjs
 node tests/test_inventory_report.cjs
 node tests/test_pwa_update_lifecycle.cjs
 ```

@@ -372,6 +372,9 @@ select option{background:#17222c;color:#edf3f7}
 .attachment-remove{display:flex;align-items:center;gap:5px;color:#e29b9b;font-size:9px;white-space:nowrap;cursor:pointer}
 .attachment-remove input{accent-color:#dc7777;width:13px;height:13px;margin:0}
 .detail-attachments{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-bottom:13px}
+.review-date-field{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;max-width:260px;margin-top:7px}
+.review-history-list{display:grid;gap:8px;max-height:360px;overflow:auto;margin-bottom:13px;padding:1px 2px 1px 0}
+.review-attachment{min-width:0}
 .attachment-link{display:flex;align-items:center;gap:10px;min-width:0;padding:10px;border:1px solid rgba(86,214,189,.17);background:rgba(86,214,189,.045);border-radius:10px;text-decoration:none;color:#e8f2f4;transition:.15s ease}
 .attachment-link:hover{border-color:rgba(86,214,189,.4);background:rgba(86,214,189,.08)}
 .attachment-link>span:nth-child(2){display:grid;gap:3px;min-width:0;flex:1}

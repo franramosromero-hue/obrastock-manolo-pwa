@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 
-const version = '0.4.25';
+const version = '0.4.26';
 const html = fs.readFileSync(require.resolve('../index.html'), 'utf8');
 const app = fs.readFileSync(require.resolve('../app.js'), 'utf8');
 const worker = fs.readFileSync(require.resolve('../sw.js'), 'utf8');

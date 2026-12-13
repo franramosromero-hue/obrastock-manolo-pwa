@@ -1,8 +1,10 @@
-# ObraStock PWA 0.4.25 · guía rápida
+# ObraStock PWA 0.4.26 · guía rápida
 
 ## Qué cambia
 
 Esta versión es una **aplicación web instalable e independiente en cada dispositivo**. Ya no necesita que el Mac actúe como servidor: el iPad y el Mac abren su propia instalación y cada uno se conecta directamente a Dropbox. El libro XLSX de Dropbox es la base compartida; usad solo un dispositivo a la vez.
+
+- En las fichas individuales, **Ficha técnica PDF vigente** guarda un único documento que se puede reemplazar. **Historial de revisiones** admite cualquier cantidad de PDFs; cada revisión requiere la fecha en que se realizó, se conserva al añadir las siguientes y se puede abrir en el visor PDF existente. No calcula vencimientos ni envía avisos de revisión.
 
 - Libro activo preparado en Dropbox: `/Apps/ObraStockManolo/Modelo_inventario.xlsx`.
 - Se han importado **4 localizaciones, 20 fichas y 24 movimientos** desde una copia de la base SQLite anterior. El archivo SQLite original no se modificó.
@@ -16,7 +18,7 @@ Esta versión es una **aplicación web instalable e independiente en cada dispos
 - En **Inventario**, al filtrar por inactivos, **Eliminar** borra una ficha con confirmación, sus movimientos y referencias de adjuntos. Después de guardar el XLSX, intenta borrar los archivos vinculados en Dropbox; los archivos aún compartidos por otra ficha se conservan.
 - **Configuración → Reiniciar base de datos** exige marcar una casilla y confirmar otra vez. Vacía las filas de las hojas de datos y las notas de importación, y borra todos los archivos dentro de la carpeta de adjuntos configurada, también los no vinculados en el XLSX y los que estén en subcarpetas. Conserva las hojas/encabezados, conexión, preferencias locales y copias existentes. Por seguridad, la ruta de adjuntos no puede ser `/` ni coincidir o solaparse con la del libro o la carpeta de copias. Si la limpieza no se completa, la app lo informa y permite reintentar.
 - En el formulario de localización puedes pegar un enlace HTTPS de Google Maps. En la tabla aparece **Ver en Google Maps**, que abre otra pestaña; al editar, el botón **Copiar** copia la dirección para compartirla.
-- El libro utiliza las hojas `Control`, `Clientes`, `Localizaciones`, `Herramientas`, `Movimientos` y `Adjuntos`. La columna opcional `maps_url` lleva el esquema a 1.2; los libros antiguos siguen funcionando y se amplían al guardar por primera vez.
+- El libro utiliza las hojas `Control`, `Clientes`, `Localizaciones`, `Herramientas`, `Movimientos` y `Adjuntos`. El esquema actual es 1.3: `Localizaciones.maps_url` y `Adjuntos.performed_date`. Los libros anteriores sin `performed_date` siguen leyéndose; al guardar se amplía la hoja `Adjuntos` sin perder sus filas.
 - El programa y sus archivos estáticos no contienen el inventario. El código puede estar en un repositorio público; los datos y las autorizaciones permanecen en Dropbox y en cada navegador.
 
 ## Antes de usarla
@@ -33,10 +35,10 @@ El libro ya está en la carpeta de aplicación de Dropbox que corresponde a `Obr
 
 - Al abrir, la app descarga el libro desde Dropbox. Cada cambio se sube al momento.
 - Antes de guardar se comprueba la revisión del libro. Si Dropbox la cambia justo durante la escritura, ObraStock sincroniza y solo reintenta automáticamente cuando puede conservar los cambios remotos sin pisar ediciones simultáneas en los mismos campos. Si la ficha también cambió, detiene el guardado y pide volver a abrirla para revisar los datos actuales.
-- Al guardar una imagen o un PDF, si cambia el libro durante la escritura, ObraStock sincroniza e intenta vincularlo una vez solo si ese hueco de adjunto sigue intacto. Si otra edición cambió el mismo hueco, no la sustituye.
+- Al guardar un adjunto, si cambia el libro durante la escritura, ObraStock sincroniza e intenta vincularlo una vez solo si ese hueco sigue intacto. La Ficha técnica reemplaza su documento anterior solo después de guardar con éxito; las revisiones se añaden como filas nuevas y nunca sustituyen otras fechas.
 - La barra verde animada aparece mientras ObraStock sincroniza y guarda cambios en Dropbox, sube un adjunto, crea un libro o genera una copia. Es indeterminada; no representa un porcentaje.
 - En las fichas, los botones de acción quedan en el pie fijo del diálogo; solo el contenido y el historial se desplazan, para que la barra de scroll no los tape.
-- Las imágenes y los PDF de las fichas se abren en una vista previa a pantalla completa, con descarga opcional; al cerrar, vuelves a la app tal como estaba.
+- Los manuales, la Ficha técnica, cada PDF de revisión y las imágenes se abren en la vista previa a pantalla completa ya existente, con descarga opcional; al cerrar, vuelves a la app tal como estaba.
 - No editéis el Excel con Numbers o Excel mientras la aplicación lo está usando. Cerrad o sincronizad un dispositivo antes de pasar al otro.
 - Se necesita Internet para consultar o guardar la base compartida. La app puede recordar su interfaz sin conexión, pero no promete edición offline ni sincronización aplazada.
 - Los adjuntos se suben a Dropbox con un nombre único y quedan referenciados en la hoja `Adjuntos`. Si el guardado del libro se rechaza, la app limpia el archivo sin vincular cuando puede confirmar que no se guardó.

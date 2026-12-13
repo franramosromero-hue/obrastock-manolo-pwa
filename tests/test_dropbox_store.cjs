@@ -204,7 +204,7 @@ async function setupStore({ race = false, attachmentWriteRace = false, folderCon
   const savedLocation = savedLocationRows.find(row=>row[savedLocationHeaders.indexOf('location_id')]===created.id);
   assert.equal(savedLocation[savedLocationHeaders.indexOf('maps_url')],testMapUrl,'El enlace de Google Maps debe guardarse en la columna opcional de Localizaciones.');
   assert.ok(reread.SheetNames.includes('Clientes'), 'La primera escritura migra el libro antiguo añadiendo la hoja Clientes.');
-  assert.equal(XLSX.utils.sheet_to_json(reread.Sheets.Control,{header:1}).find(row=>row[0]==='schema_version')[1],'1.2');
+  assert.equal(XLSX.utils.sheet_to_json(reread.Sheets.Control,{header:1}).find(row=>row[0]==='schema_version')[1],'1.3');
   const savedClient = await test.store.action('add_client',{name:'Cliente Dropbox de prueba',tax_id:'B90000001',municipality:'Sevilla'});
   const linkedLocation = await test.store.action('add_location',{name:'Obra con cliente',kind:'obra',client_id:savedClient.id});
   assert.equal(test.store.getState().clients.find(client=>client.id===savedClient.id).tax_id,'B90000001');
@@ -286,6 +286,39 @@ async function setupStore({ race = false, attachmentWriteRace = false, folderCon
   const attachmentBook = XLSX.read(attachmentTest.getBytes(),{type:'array'});
   const attachmentRows = XLSX.utils.sheet_to_json(attachmentBook.Sheets.Adjuntos,{header:1});
   assert.equal(attachmentRows[1][4],uploaded.path,'El XLSX debe guardar la ruta de Dropbox de la imagen.');
+
+  const pdfStore = await setupStore({ folderConflict:true });
+  pdfStore.store.savePrefs({ backupPolicy:'manual' });
+  const pdfBytes = new TextEncoder().encode('%PDF-1.4\nObraStock test\n%%EOF');
+  const makePdfFile = name => ({ name, type:'application/pdf', size:pdfBytes.length, arrayBuffer:async()=>pdfBytes.buffer });
+  const beforeInvalidReviewUploads = pdfStore.uploads.length;
+  await assert.rejects(pdfStore.store.uploadAttachment(1,'review',makePdfFile('revision-sin-fecha.pdf')),/fecha de realización/,'No debe guardar una revisión sin fecha obligatoria.');
+  await assert.rejects(pdfStore.store.uploadAttachment(1,'review',makePdfFile('revision-fecha-invalida.pdf'),'2025-02-30'),/no es válida/,'No debe aceptar una fecha imposible.');
+  assert.equal(pdfStore.uploads.length,beforeInvalidReviewUploads,'La validación de fecha ocurre antes de subir archivos o modificar el XLSX.');
+  const technicalV1 = await pdfStore.store.uploadAttachment(1,'technical_sheet',makePdfFile('ficha-v1.pdf'));
+  const reviewOlder = await pdfStore.store.uploadAttachment(1,'review',makePdfFile('revision-2025.pdf'),'2025-01-12');
+  const reviewNewer = await pdfStore.store.uploadAttachment(1,'review',makePdfFile('revision-2026.pdf'),'2026-12-08');
+  const technicalV2 = await pdfStore.store.uploadAttachment(1,'technical_sheet',makePdfFile('ficha-v2.pdf'));
+  const pdfTool = pdfStore.store.getState().tools.find(tool=>tool.id===1);
+  assert.equal(pdfTool.technical_sheet_path,technicalV2.path,'La Ficha técnica vigente debe apuntar al archivo más reciente.');
+  assert.equal(pdfTool.technical_sheet_name,'ficha-v2.pdf');
+  assert.equal(pdfStore.filePaths.has(technicalV1.path),false,'Al reemplazar la Ficha técnica, el archivo vigente anterior se limpia tras guardar el libro.');
+  assert.equal(pdfTool.reviews.length,2,'Cada nueva revisión se añade al historial, sin sustituir la anterior.');
+  assert.equal(pdfTool.reviews[0].date,'2026-12-08');
+  assert.equal(pdfTool.reviews[0].path,reviewNewer.path);
+  assert.equal(pdfTool.reviews[1].date,'2025-01-12');
+  assert.equal(pdfTool.reviews[1].path,reviewOlder.path);
+  assert.equal(pdfStore.filePaths.has(reviewOlder.path),true,'Los PDFs históricos de revisión deben permanecer guardados.');
+  const pdfWorkbook = XLSX.read(pdfStore.getBytes(),{type:'array'});
+  const pdfRows = XLSX.utils.sheet_to_json(pdfWorkbook.Sheets.Adjuntos,{header:1});
+  const pdfHeaders = pdfRows[0];
+  assert.equal(pdfHeaders.at(-1),'performed_date','El XLSX incorpora la columna de fecha realizada.');
+  const savedReviewRows = pdfRows.slice(1).filter(row=>row[pdfHeaders.indexOf('kind')]==='review');
+  assert.equal(savedReviewRows.length,2);
+  assert.deepEqual(savedReviewRows.map(row=>row[pdfHeaders.indexOf('performed_date')]).sort(),['2025-01-12','2026-12-08']);
+  await pdfStore.store.action('remove_attachment',{tool_id:1,kind:'technical_sheet'});
+  assert.equal(pdfStore.filePaths.has(technicalV2.path),false,'Quitar la Ficha técnica debe limpiar el archivo físico solo después de guardar el libro.');
+  assert.equal(pdfStore.store.getState().tools.find(tool=>tool.id===1).reviews.length,2,'Quitar la Ficha técnica no debe afectar al historial de revisiones.');
 
   const backupFailureTest = await setupStore({ backupFailure:true });
   backupFailureTest.store.savePrefs({ backupPolicy:'manual' });

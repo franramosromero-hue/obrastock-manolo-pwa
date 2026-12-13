@@ -1021,15 +1021,20 @@ function formObject(formData) {
   return data;
 }
 function fileUrl(relativePath) { return '#'; }
-async function uploadAttachment(toolId, kind, file) {
-  return window.ObraStore.uploadAttachment(toolId, kind, file);
+async function uploadAttachment(toolId, kind, file, performedDate = '') {
+  return window.ObraStore.uploadAttachment(toolId, kind, file, performedDate);
+}
+function validateReviewUpload(form) {
+  const file = form.querySelector('[name="review_file"]')?.files?.[0];
+  const date = form.querySelector('[name="review_date"]')?.value || '';
+  if (file && !date) throw new Error('Indica la fecha en la que se realizó la revisión antes de guardar el PDF.');
 }
 async function saveFormAttachments(toolId, form) {
   const errors = [];
-  for (const kind of ['manual','image1','image2','image3']) {
+  for (const kind of ['manual','technical_sheet','image1','image2','image3']) {
     const file = form.querySelector(`[name="${kind}_file"]`)?.files?.[0];
     const remove = form.querySelector(`[name="remove_${kind}"]`)?.checked;
-    const label = kind === 'manual' ? 'Manual PDF' : `Imagen ${kind.slice(-1)}`;
+    const label = kind === 'manual' ? 'Manual PDF' : kind === 'technical_sheet' ? 'Ficha técnica' : `Imagen ${kind.slice(-1)}`;
     if (file) {
       try { await uploadAttachment(toolId, kind, file); }
       catch (error) { errors.push(`${label}: ${error.message}`); }
@@ -1038,24 +1043,35 @@ async function saveFormAttachments(toolId, form) {
       catch (error) { errors.push(`${label}: ${error.message}`); }
     }
   }
+  const reviewFile = form.querySelector('[name="review_file"]')?.files?.[0];
+  if (reviewFile) {
+    const reviewDate = form.querySelector('[name="review_date"]')?.value || '';
+    try { await uploadAttachment(toolId, 'review', reviewFile, reviewDate); }
+    catch (error) { errors.push(`Revisión: ${error.message}`); }
+  }
   return errors;
 }
 function attachmentEditor(tool, kind) {
   const isManual = kind === 'manual';
-  const slot = isManual ? 0 : Number(kind.slice(-1));
-  const image = !isManual ? (tool?.images || []).find(item => Number(item.slot) === slot) : null;
-  const path = isManual ? tool?.manual_path : (image?.path || (slot===1 ? tool?.image_path : ''));
-  const name = isManual ? tool?.manual_name : (image?.name || (slot===1 ? tool?.image_name : ''));
-  const label = isManual ? 'Manual de uso en PDF' : `Imagen ${slot} de la máquina`;
-  const previewName = name || (isManual ? 'Manual PDF' : `Imagen ${slot}`);
-  const previewType = isManual ? 'pdf' : 'image';
+  const isTechnicalSheet = kind === 'technical_sheet';
+  const isPdf = isManual || isTechnicalSheet;
+  const slot = isPdf ? 0 : Number(kind.slice(-1));
+  const image = !isPdf ? (tool?.images || []).find(item => Number(item.slot) === slot) : null;
+  const path = isManual ? tool?.manual_path : isTechnicalSheet ? tool?.technical_sheet_path : (image?.path || (slot===1 ? tool?.image_path : ''));
+  const name = isManual ? tool?.manual_name : isTechnicalSheet ? tool?.technical_sheet_name : (image?.name || (slot===1 ? tool?.image_name : ''));
+  const label = isManual ? 'Manual de uso en PDF' : isTechnicalSheet ? 'Ficha técnica PDF vigente' : `Imagen ${slot} de la máquina`;
+  const previewName = name || (isManual ? 'Manual PDF' : isTechnicalSheet ? 'Ficha técnica PDF' : `Imagen ${slot}`);
+  const previewType = isPdf ? 'pdf' : 'image';
   const previewData = `data-attachment-preview data-preview-type="${previewType}" data-preview-path="${escapeHtml(path)}" data-preview-name="${escapeHtml(previewName)}"`;
   const fieldName = `${kind}_file`;
   const removeName = `remove_${kind}`;
-  const accept = isManual ? '.pdf,application/pdf' : 'image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp';
-  const help = isManual ? 'PDF de hasta 30 MB. Se guarda en Dropbox.' : 'JPG, PNG o WEBP de hasta 12 MB. Se guarda en Dropbox.';
-  const existing = path ? `<div class="attachment-current">${isManual ? `<span class="attachment-file-icon">PDF</span>` : `<button class="attachment-thumb-button" type="button" ${previewData} aria-label="Vista previa de ${escapeHtml(label)}"><img class="attachment-thumb" data-dropbox-image="${escapeHtml(path)}" alt="${escapeHtml(label)} de ${escapeHtml(tool?.name || 'la herramienta')}"></button>`}<div class="attachment-current-info"><button class="attachment-preview-link" type="button" ${previewData}>${escapeHtml(previewName)}</button><small>Archivo guardado en Dropbox · pulsa para previsualizar</small></div><label class="attachment-remove"><input type="checkbox" name="${removeName}" value="1"> Quitar</label></div>` : '';
+  const accept = isPdf ? '.pdf,application/pdf' : 'image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp';
+  const help = isManual ? 'PDF de hasta 30 MB. Se guarda en Dropbox.' : isTechnicalSheet ? 'PDF de hasta 30 MB. Subir otro reemplaza el vigente cuando el libro se guarda correctamente.' : 'JPG, PNG o WEBP de hasta 12 MB. Se guarda en Dropbox.';
+  const existing = path ? `<div class="attachment-current">${isPdf ? `<span class="attachment-file-icon">PDF</span>` : `<button class="attachment-thumb-button" type="button" ${previewData} aria-label="Vista previa de ${escapeHtml(label)}"><img class="attachment-thumb" data-dropbox-image="${escapeHtml(path)}" alt="${escapeHtml(label)} de ${escapeHtml(tool?.name || 'la herramienta')}"></button>`}<div class="attachment-current-info"><button class="attachment-preview-link" type="button" ${previewData}>${escapeHtml(previewName)}</button><small>Archivo guardado en Dropbox · pulsa para previsualizar</small></div><label class="attachment-remove"><input type="checkbox" name="${removeName}" value="1"> Quitar</label></div>` : '';
   return `<div class="form-field full"><label for="${fieldName}">${label}</label><input id="${fieldName}" name="${fieldName}" type="file" accept="${accept}"><small>${help}</small>${existing}</div>`;
+}
+function reviewUploader() {
+  return `<div class="form-field full review-uploader"><label for="review_file">Añadir revisión periódica en PDF</label><input id="review_file" name="review_file" type="file" accept=".pdf,application/pdf"><div class="review-date-field"><label for="review_date">Fecha en la que se realizó</label><input id="review_date" name="review_date" type="date"></div><small>PDF de hasta 30 MB. La fecha es obligatoria al adjuntar un PDF. Cada revisión se añade al historial y no reemplaza las anteriores.</small></div>`;
 }
 
 function openAddIndividual() {
@@ -1080,13 +1096,16 @@ function openAddIndividual() {
     <div class="form-section-title">Características y notas</div>
     ${textareaField('Características específicas', 'attributes', '', { full:true, rows:3, placeholder:'Una por línea, por ejemplo:\nPicador: Sí\nHomologado para uso horizontal: Sí', help:'Añade aquí atributos que varían según el tipo de herramienta.' })}
     ${textareaField('Observaciones', 'notes', '', { full:true, rows:2, placeholder:'Detalles adicionales, estado u otra información…' })}
-    <div class="form-section-title">Manual e imágenes · PDF y hasta 3</div>
+    <div class="form-section-title">Documentación e imágenes · PDF y hasta 3 fotos</div>
     ${attachmentEditor(null, 'manual')}
+    ${attachmentEditor(null, 'technical_sheet')}
     ${attachmentEditor(null, 'image1')}
     ${attachmentEditor(null, 'image2')}
     ${attachmentEditor(null, 'image3')}
+    ${reviewUploader()}
   </div>`;
   openModal({ title:'Nueva máquina o herramienta', description:'Crea una ficha individual. La ubicación inicial es opcional: también puedes registrarla después con un traslado.', body, submitText:'Crear ficha', onSubmit:async (fd, form) => {
+    validateReviewUpload(form);
     const created = await postAction('add_tool', { ...formObject(fd), tracking_type:'individual', initial_notes:'' });
     const errors = await saveFormAttachments(created.id, form);
     return errors.length ? { message:`La ficha se creó, pero no se pudieron guardar todos los adjuntos: ${errors.join(' · ')}`, type:'error' } : 'Herramienta añadida.';
@@ -1136,11 +1155,13 @@ function openEditTool(id) {
       <div class="form-field full"><input type="hidden" name="expiry_ignored" value="0"><label class="check-line"><input type="checkbox" name="expiry_ignored" value="1" ${tool.expiry_ignored ? 'checked' : ''}> No volver a avisar de la caducidad de este artículo</label><small>La ficha seguirá activa; solo se silencia el aviso.</small></div>
       ${textareaField('Características específicas', 'attributes', attributesToText(tool.attributes), { full:true, rows:3, placeholder:'Picador: Sí' })}
       ${textareaField('Observaciones', 'notes', tool.notes, { full:true, rows:2 })}
-      <div class="form-section-title">Manual e imágenes · PDF y hasta 3</div>
+      <div class="form-section-title">Documentación e imágenes · PDF y hasta 3 fotos</div>
       ${attachmentEditor(tool, 'manual')}
+      ${attachmentEditor(tool, 'technical_sheet')}
       ${attachmentEditor(tool, 'image1')}
       ${attachmentEditor(tool, 'image2')}
       ${attachmentEditor(tool, 'image3')}
+      ${reviewUploader()}
     </div>`;
   } else {
     body = `<div class="form-grid">
@@ -1158,6 +1179,7 @@ function openEditTool(id) {
     </div>`;
   }
   openModal({ title:'Editar ficha', description:tool.code ? `${tool.code} · ${tool.name}` : `${tool.name} · control por cantidades`, body, submitText:'Guardar cambios', onSubmit:async (fd, form) => {
+    validateReviewUpload(form);
     await postAction('update_tool', { ...formObject(fd), id:tool.id });
     const errors = await saveFormAttachments(tool.id, form);
     return errors.length ? { message:`La ficha se guardó, pero no se pudieron guardar todos los adjuntos: ${errors.join(' · ')}`, type:'error' } : 'Ficha actualizada.';
@@ -1507,10 +1529,16 @@ function openDetail(id) {
     const imageName = image.name || `Imagen ${image.slot}`;
     return `<button class="detail-image-link" type="button" data-attachment-preview data-preview-type="image" data-preview-path="${escapeHtml(image.path)}" data-preview-name="${escapeHtml(imageName)}" aria-label="Previsualizar ${escapeHtml(imageName)}"><img class="detail-image" data-dropbox-image="${escapeHtml(image.path)}" alt="Imagen ${image.slot} de ${escapeHtml(tool.name)}"><span>${escapeHtml(imageName)}</span></button>`;
   }).join('');
-  const attachmentsHtml = `<div class="detail-section-heading">Manual y fotografías (hasta 3)</div><div class="detail-attachments">
+  const technicalSheetCard = tool.technical_sheet_path
+    ? `<button class="attachment-link" type="button" data-attachment-preview data-preview-type="pdf" data-preview-path="${escapeHtml(tool.technical_sheet_path)}" data-preview-name="${escapeHtml(tool.technical_sheet_name || 'Ficha_tecnica.pdf')}"><span class="attachment-file-icon">PDF</span><span><strong>Ficha técnica vigente</strong><small>${escapeHtml(tool.technical_sheet_name || 'Previsualizar ficha técnica')}</small></span><span class="attachment-open">Vista previa ↗</span></button>`
+    : `<div class="attachment-empty">Sin ficha técnica PDF</div>`;
+  const reviewCards = (tool.reviews || []).map(review => `<button class="attachment-link review-attachment" type="button" data-attachment-preview data-preview-type="pdf" data-preview-path="${escapeHtml(review.path)}" data-preview-name="${escapeHtml(review.name || `Revision_${review.date || 'sin_fecha'}.pdf`)}"><span class="attachment-file-icon">PDF</span><span><strong>Revisión · ${formatDate(review.date)}</strong><small>${escapeHtml(review.name || 'Documento PDF')}</small></span><span class="attachment-open">Vista previa ↗</span></button>`).join('');
+  const attachmentsHtml = `<div class="detail-section-heading">Manual, ficha técnica y fotografías</div><div class="detail-attachments">
     ${tool.manual_path ? `<button class="attachment-link" type="button" data-attachment-preview data-preview-type="pdf" data-preview-path="${escapeHtml(tool.manual_path)}" data-preview-name="${escapeHtml(tool.manual_name || 'Manual.pdf')}"><span class="attachment-file-icon">PDF</span><span><strong>Manual de uso</strong><small>${escapeHtml(tool.manual_name || 'Previsualizar documento PDF')}</small></span><span class="attachment-open">Vista previa ↗</span></button>` : `<div class="attachment-empty">Sin manual PDF añadido</div>`}
+    ${technicalSheetCard}
     ${imageCards || '<div class="attachment-empty">Sin imágenes añadidas</div>'}
-  </div>`;
+  </div>
+  <div class="detail-section-heading">Historial de revisiones</div><div class="review-history-list">${reviewCards || '<div class="attachment-empty">Sin revisiones registradas</div>'}</div>`;
   const historyHtml = history.length ? history.map(m => `<div class="history-row"><div class="history-date">${formatDate(m.date)}</div><div><strong>${escapeHtml(movementLabel(m.movement_type))}: ${escapeHtml(m.from_name || '—')} → ${escapeHtml(m.to_name || (m.movement_type==='baja'?'Baja':'—'))}</strong><p>${m.tracking_type==='cantidad'?`${formatNumber(m.quantity)} ${escapeHtml(m.unit)} · `:''}${m.responsible?`Responsable: ${escapeHtml(m.responsible)} · `:''}${m.due_date?`Devolución: ${formatDate(m.due_date)} · `:''}${escapeHtml(m.notes || '')}</p></div></div>`).join('') : '<div class="empty-alerts">No hay movimientos de esta ficha.</div>';
   let controls = '';
   if (tool.active) {
@@ -2058,6 +2086,14 @@ document.addEventListener('touchstart', noteUserActivity, { passive:true });
 document.addEventListener('keydown', noteUserActivity);
 document.addEventListener('input', noteUserActivity);
 document.addEventListener('change', noteUserActivity);
+document.addEventListener('change', event => {
+  const fileInput = event.target;
+  if (fileInput?.name !== 'review_file') return;
+  const dateInput = fileInput.form?.querySelector('[name="review_date"]') || fileInput.closest('form')?.querySelector('[name="review_date"]');
+  if (!dateInput) return;
+  dateInput.required = !!fileInput.files?.length;
+  if (!dateInput.required) dateInput.value = '';
+});
 window.addEventListener('scroll', noteUserActivity, { passive:true });
 document.addEventListener('visibilitychange', checkIdleWhenVisible);
 window.addEventListener('focus', checkIdleWhenVisible);

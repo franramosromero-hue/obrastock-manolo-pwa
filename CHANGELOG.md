@@ -1,6 +1,14 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # Registro de cambios de ObraStock PWA
 
+## 0.4.26 · 9 de diciembre de 2026
+
+- Añadida a las fichas individuales una **Ficha técnica PDF vigente**: hay un solo documento y subir otro lo reemplaza tras guardar correctamente el libro.
+- Añadido un **historial ilimitado de revisiones**. Cada PDF exige la fecha en que se realizó, conserva las revisiones anteriores y aparece en orden de fecha descendente.
+- La Ficha técnica y cada revisión se abren con el visor PDF existente. No se calculan vencimientos ni se envían avisos de revisión.
+- El esquema XLSX pasa de 1.2 a 1.3 al añadir `performed_date` en `Adjuntos`. Los libros anteriores sin esa columna siguen siendo legibles y conservan todos sus datos al migrarse.
+- Pruebas de almacenamiento y Dropbox simulado cubren la compatibilidad, el historial de varias revisiones, validación de fecha y reemplazo de la Ficha técnica.
+
 ## 0.4.25 · 9 de diciembre de 2026
 
 - El formulario de **Generar informe** abre con **Compacto** y **Vertical (A4)** preseleccionados; se mantienen las opciones Formal y Horizontal.

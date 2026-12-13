@@ -14,7 +14,7 @@
     Localizaciones: ['location_id', 'name', 'kind', 'active', 'notes', 'created_at', 'client_id', 'client_name', 'client_tax_id', 'maps_url'],
     Herramientas: ['tool_id', 'code', 'tracking_type', 'name', 'category', 'brand', 'model', 'serial', 'manufacture_date', 'purchase_date', 'expiry_date', 'expiry_ignored', 'attributes_json', 'notes', 'unit', 'minimum_stock', 'active', 'deactivated_at', 'deactivation_reason', 'source_file'],
     Movimientos: ['movement_id', 'tool_id', 'effective_date', 'movement_type', 'from_location_id', 'to_location_id', 'quantity', 'responsible', 'due_date', 'notes', 'created_at'],
-    Adjuntos: ['attachment_id', 'tool_id', 'kind', 'slot', 'dropbox_path', 'name', 'mime_type', 'size_bytes', 'created_at'],
+    Adjuntos: ['attachment_id', 'tool_id', 'kind', 'slot', 'dropbox_path', 'name', 'mime_type', 'size_bytes', 'created_at', 'performed_date'],
   };
   const DEFAULT_PREFS = {
     appKey: '',
@@ -669,6 +669,10 @@
         }
         const linked = attachmentsByTool.get(String(id)) || [];
         const manual = linked.find(a => a.kind === 'manual');
+        const technicalSheet = linked.find(a => a.kind === 'technical_sheet');
+        const reviews = linked.filter(a => a.kind === 'review')
+          .sort((a, b) => String(b.performed_date || '').localeCompare(String(a.performed_date || '')) || Number(b.attachment_id) - Number(a.attachment_id))
+          .map(a => ({ id:Number(a.attachment_id), date:String(a.performed_date || ''), path:a.dropbox_path || '', name:a.name || '', created_at:a.created_at || '' }));
         const images = [1, 2, 3].map(slot => {
           const row = linked.find(a => a.kind === 'image' && Number(a.slot) === slot) || linked.find(a => a.kind === `image${slot}`);
           return { slot, path: row?.dropbox_path || '', name: row?.name || '' };
@@ -682,7 +686,9 @@
           purchase_date: t.purchase_date || '', attributes: safeJson(t.attributes_json || '{}', {}), notes: t.notes || '',
           unit: t.unit || 'unidades', minimum_stock: number(t.minimum_stock, 0), active: yes(t.active),
           deactivated_at: t.deactivated_at || '', deactivation_reason: t.deactivation_reason || '', source_file: t.source_file || '',
-          manual_path: manual?.dropbox_path || '', manual_name: manual?.name || '', images,
+          manual_path: manual?.dropbox_path || '', manual_name: manual?.name || '',
+          technical_sheet_path: technicalSheet?.dropbox_path || '', technical_sheet_name: technicalSheet?.name || '',
+          reviews, images,
           expiry_date: expiry, expiry_ignored: yes(t.expiry_ignored), expired: !!expired,
           current_location_id: currentId, current_location_name: loc?.name || '', current_location_kind: loc?.kind || '',
           responsible: isIndividual && last ? last.responsible || '' : '', due_date: isIndividual && last ? last.due_date || '' : '',
@@ -718,14 +724,14 @@
         expired_count: tools.filter(t => t.expired).length,
       },
       import_notes: notes,
-      server: { version: '0.4.25', database_file: workbookPath.split('/').pop() || 'Modelo_inventario.xlsx' },
+      server: { version: '0.4.26', database_file: workbookPath.split('/').pop() || 'Modelo_inventario.xlsx' },
     };
   }
 
   function emptyDoc() {
     return {
       control: {
-        formato: 'ObraStock-XLSX-DB', schema_version: '1.2',
+        formato: 'ObraStock-XLSX-DB', schema_version: '1.3',
         ultima_modificacion_utc: isoNow(), revision: 'inicial', import_notes: '[]',
       },
       clients: [], locations: [], tools: [], movements: [], attachments: [],
@@ -779,15 +785,15 @@
         quantity: number(r.quantity, 0), responsible: String(r.responsible || ''), due_date: String(r.due_date || ''),
         notes: String(r.notes || ''), created_at: String(r.created_at || ''),
       })).filter(r => r.movement_id > 0 && r.tool_id > 0),
-      attachments: rowsToObjects(wb.Sheets.Adjuntos, HEADERS.Adjuntos).map(r => ({
+      attachments: rowsToObjects(wb.Sheets.Adjuntos, HEADERS.Adjuntos, ['performed_date']).map(r => ({
         attachment_id: Number(r.attachment_id), tool_id: Number(r.tool_id), kind: String(r.kind || ''), slot: Number(r.slot || 0),
         dropbox_path: String(r.dropbox_path || ''), name: String(r.name || ''), mime_type: String(r.mime_type || ''),
-        size_bytes: number(r.size_bytes, 0), created_at: String(r.created_at || ''),
+        size_bytes: number(r.size_bytes, 0), created_at: String(r.created_at || ''), performed_date: String(r.performed_date || ''),
       })).filter(r => r.attachment_id > 0 && r.tool_id > 0 && r.dropbox_path),
     };
   }
   function serializeWorkbook(doc) {
-    const control = { ...doc.control, formato: 'ObraStock-XLSX-DB', schema_version: '1.2', ultima_modificacion_utc: isoNow() };
+    const control = { ...doc.control, formato: 'ObraStock-XLSX-DB', schema_version: '1.3', ultima_modificacion_utc: isoNow() };
     const wb = XLSX.utils.book_new();
     const add = (name, headers, objects) => {
       const rows = [headers, ...objects.map(o => headers.map(h => o[h] ?? ''))];
@@ -861,8 +867,12 @@
     if (action === 'remove_attachment') {
       const tool = ensureTool(doc, data.tool_id);
       const kind = data.kind === 'image' ? 'image1' : clean(data.kind, 20);
-      if (!['manual', 'image1', 'image2', 'image3'].includes(kind)) throw new Error('Tipo de archivo desconocido.');
-      const old = doc.attachments.find(a => Number(a.tool_id) === Number(tool.tool_id) && (kind === 'manual' ? a.kind === 'manual' : a.kind === 'image' && Number(a.slot) === Number(kind.slice(-1))));
+      if (!['manual', 'technical_sheet', 'image1', 'image2', 'image3'].includes(kind)) throw new Error('Tipo de archivo desconocido.');
+      const old = doc.attachments.find(a => Number(a.tool_id) === Number(tool.tool_id) && (
+        kind === 'manual' ? a.kind === 'manual'
+          : kind === 'technical_sheet' ? a.kind === 'technical_sheet'
+            : a.kind === 'image' && Number(a.slot) === Number(kind.slice(-1))
+      ));
       doc.attachments = doc.attachments.filter(a => a !== old);
       return { result: { ok: true, removed_path: old?.dropbox_path || '' }, changed: !!old };
     }
@@ -1360,7 +1370,7 @@
           mutateDoc(retryDocument, action, data);
           await saveDocument(retryDocument, { skipBackup:error.backupCompleted === true });
         }
-        if (removePath) { try { await deleteFile(removePath); } catch (_) {} }
+        if (removePath) await discardUnlinkedAttachment(removePath);
         if (action === 'delete_tool') {
           result.result.file_cleanup = await deleteLinkedAttachmentFiles(result.result.attachment_paths, documentData.attachments);
         }
@@ -1384,8 +1394,12 @@
     } finally { endProgress(); }
   }
   function attachmentForSlot(attachments, toolId, normalizedKind) {
-    const isManual = normalizedKind === 'manual';
-    return attachments.find(a => Number(a.tool_id) === Number(toolId) && (isManual ? a.kind === 'manual' : a.kind === 'image' && Number(a.slot) === Number(normalizedKind.slice(-1))));
+    if (normalizedKind === 'review') return null;
+    return attachments.find(a => Number(a.tool_id) === Number(toolId) && (
+      normalizedKind === 'manual' ? a.kind === 'manual'
+        : normalizedKind === 'technical_sheet' ? a.kind === 'technical_sheet'
+          : a.kind === 'image' && Number(a.slot) === Number(normalizedKind.slice(-1))
+    ));
   }
   function sameAttachmentRef(a, b) {
     if (!a || !b) return a === b;
@@ -1399,39 +1413,44 @@
     if (isLinked) return;
     try { await deleteFile(path); } catch (_) {}
   }
-  async function uploadAttachment(toolId, kind, file) {
+  async function uploadAttachment(toolId, kind, file, performedDate = '') {
     const endProgress = beginOperationProgress('attachment');
-    try { return await performUploadAttachment(toolId, kind, file); }
+    try { return await performUploadAttachment(toolId, kind, file, performedDate); }
     finally { endProgress(); }
   }
-  async function performUploadAttachment(toolId, kind, file) {
+  async function performUploadAttachment(toolId, kind, file, performedDate = '') {
     await syncIfChanged();
     const tool = ensureTool(documentData, toolId);
     const normalizedKind = kind === 'image' ? 'image1' : String(kind);
     const isManual = normalizedKind === 'manual';
-    if (!isManual && !['image1', 'image2', 'image3'].includes(normalizedKind)) throw new Error('Tipo de archivo desconocido.');
+    const isTechnicalSheet = normalizedKind === 'technical_sheet';
+    const isReview = normalizedKind === 'review';
+    const isPdf = isManual || isTechnicalSheet || isReview;
+    if (!isPdf && !['image1', 'image2', 'image3'].includes(normalizedKind)) throw new Error('Tipo de archivo desconocido.');
+    const reviewDate = isReview ? validateDate(performedDate, 'fecha de realización de la revisión') : '';
     const suffix = String(file.name || '').split('.').pop().toLowerCase();
-    const allowed = isManual ? ['pdf'] : ['jpg', 'jpeg', 'png', 'webp'];
-    const limit = isManual ? 30 * 1024 * 1024 : 12 * 1024 * 1024;
-    if (!allowed.includes(suffix)) throw new Error(isManual ? 'El manual debe ser un archivo PDF.' : 'La imagen debe ser JPG, PNG o WEBP.');
-    if (!file.size || file.size > limit) throw new Error(`El archivo está vacío o supera el límite de ${isManual ? '30 MB' : '12 MB'}.`);
+    const allowed = isPdf ? ['pdf'] : ['jpg', 'jpeg', 'png', 'webp'];
+    const limit = isPdf ? 30 * 1024 * 1024 : 12 * 1024 * 1024;
+    if (!allowed.includes(suffix)) throw new Error(isPdf ? 'El archivo debe ser un PDF.' : 'La imagen debe ser JPG, PNG o WEBP.');
+    if (!file.size || file.size > limit) throw new Error(`El archivo está vacío o supera el límite de ${isPdf ? '30 MB' : '12 MB'}.`);
     const bytes = new Uint8Array(await file.arrayBuffer());
-    if (isManual && new TextDecoder().decode(bytes.slice(0, 5)) !== '%PDF-') throw new Error('El archivo seleccionado no parece un PDF válido.');
+    if (isPdf && new TextDecoder().decode(bytes.slice(0, 5)) !== '%PDF-') throw new Error('El archivo seleccionado no parece un PDF válido.');
     const validImage = (suffix === 'jpg' || suffix === 'jpeg') ? bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
       : suffix === 'png' ? bytes.slice(0, 8).join(',') === '137,80,78,71,13,10,26,10'
       : suffix === 'webp' ? new TextDecoder().decode(bytes.slice(0, 4)) === 'RIFF' && new TextDecoder().decode(bytes.slice(8, 12)) === 'WEBP' : false;
-    if (!isManual && !validImage) throw new Error('El archivo seleccionado no parece una imagen JPG, PNG o WEBP válida.');
+    if (!isPdf && !validImage) throw new Error('El archivo seleccionado no parece una imagen JPG, PNG o WEBP válida.');
     const safeCode = clean(tool.code || `articulo_${tool.tool_id}`, 60).replace(/[^A-Za-z0-9_.-]+/g, '_').replace(/^\.+|\.+$/g, '') || `articulo_${tool.tool_id}`;
     const cleanName = String(file.name || 'archivo').split(/[\\/]/).pop().replace(/[^A-Za-z0-9_.() -]+/g, '_').slice(-120) || 'archivo';
     const objectName = `${safeCode}_${randomString(8)}_${cleanName}`;
     const remotePath = normalizeDropboxPath(`${prefs.attachmentsPath}/${objectName}`);
     const previous = attachmentForSlot(documentData.attachments, tool.tool_id, normalizedKind);
     const createdAt = isoNow();
+    const kindValue = isManual ? 'manual' : isTechnicalSheet ? 'technical_sheet' : isReview ? 'review' : 'image';
     const makeEntry = baseDoc => ({
       attachment_id: highestId(baseDoc.attachments, 'attachment_id'), tool_id: Number(tool.tool_id),
-      kind: isManual ? 'manual' : 'image', slot: isManual ? 0 : Number(normalizedKind.slice(-1)),
-      dropbox_path: remotePath, name: file.name, mime_type: file.type || (isManual ? 'application/pdf' : `image/${suffix === 'jpg' ? 'jpeg' : suffix}`),
-      size_bytes: file.size, created_at: createdAt,
+      kind: kindValue, slot: isPdf ? 0 : Number(normalizedKind.slice(-1)),
+      dropbox_path: remotePath, name: file.name, mime_type: file.type || (isPdf ? 'application/pdf' : `image/${suffix === 'jpg' ? 'jpeg' : suffix}`),
+      size_bytes: file.size, created_at: createdAt, performed_date: reviewDate,
     });
     const makeNextDoc = (baseDoc, oldEntry) => {
       const next = JSON.parse(JSON.stringify(baseDoc));
@@ -1451,19 +1470,19 @@
       const latestSlot = attachmentForSlot(documentData.attachments, tool.tool_id, normalizedKind);
       if (!sameAttachmentRef(previous, latestSlot)) {
         await discardUnlinkedAttachment(remotePath);
-        throw new Error('Dropbox cambió mientras se guardaba la imagen y otra edición ya modificó este adjunto. La imagen nueva no se vinculó; sincroniza y vuelve a intentarlo. No se sobrescribieron los cambios remotos.');
+        throw new Error('Dropbox cambió mientras se guardaba el adjunto y otra edición ya modificó este documento. El archivo nuevo no se vinculó; sincroniza y vuelve a intentarlo. No se sobrescribieron los cambios remotos.');
       }
       try {
         await saveDocument(makeNextDoc(documentData, latestSlot), { skipBackup:error.backupCompleted === true });
       } catch (retryError) {
         if (retryError.safeToDeleteAttachment) await discardUnlinkedAttachment(remotePath);
         if (retryError.code === 'DROPBOX_WORKBOOK_REVISION_CONFLICT') {
-          throw new Error('Dropbox volvió a cambiar durante el reintento. He sincronizado el libro, pero la imagen no se vinculó. Vuelve a intentarlo; no se sobrescribieron los cambios remotos.');
+          throw new Error('Dropbox volvió a cambiar durante el reintento. He sincronizado el libro, pero el adjunto no se vinculó. Vuelve a intentarlo; no se sobrescribieron los cambios remotos.');
         }
         throw retryError;
       }
     }
-    if (previous?.dropbox_path && previous.dropbox_path !== remotePath) { try { await deleteFile(previous.dropbox_path); } catch (_) {} }
+    if (previous?.dropbox_path && previous.dropbox_path !== remotePath) await discardUnlinkedAttachment(previous.dropbox_path);
     return { ok: true, kind: normalizedKind, name: file.name, path: remotePath };
   }
   async function getFileLink(path) {

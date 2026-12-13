@@ -51,6 +51,45 @@ assert.equal(doc.attachments.length, 0);
 assert.equal(state.tools.filter(t => t.active).length, 2);
 assert.equal(state.movements.length, 2);
 assert.equal(state.summary.active_locations, 2);
+const legacyAttachmentWorkbook = XLSX.read(bytes, { type:'array' });
+legacyAttachmentWorkbook.Sheets.Adjuntos = XLSX.utils.aoa_to_sheet([
+  ['attachment_id','tool_id','kind','slot','dropbox_path','name','mime_type','size_bytes','created_at'],
+  [1,1,'manual',0,'/Adjuntos/manual-antiguo.pdf','manual-antiguo.pdf','application/pdf',123,'2025-01-01T00:00:00Z'],
+]);
+const legacyAttachmentDoc = parseWorkbook(new Uint8Array(XLSX.write(legacyAttachmentWorkbook, { bookType:'xlsx', type:'array' })));
+assert.equal(legacyAttachmentDoc.attachments[0].performed_date, '', 'Un libro antiguo sin la columna nueva lee la fecha como vacía, sin perder el adjunto.');
+assert.equal(getState(legacyAttachmentDoc, '/Modelo_inventario.xlsx').tools.find(tool => tool.id === 1).manual_path, '/Adjuntos/manual-antiguo.pdf');
+
+// Ficha técnica reemplazable y revisiones sin límite, ordenadas por fecha y persistidas en XLSX.
+doc = freshDoc();
+doc.attachments = [
+  { attachment_id:1, tool_id:1, kind:'manual', slot:0, dropbox_path:'/Adjuntos/manual.pdf', name:'manual.pdf', mime_type:'application/pdf', size_bytes:100, created_at:'2025-01-01T00:00:00Z', performed_date:'' },
+  { attachment_id:2, tool_id:1, kind:'technical_sheet', slot:0, dropbox_path:'/Adjuntos/ficha.pdf', name:'ficha.pdf', mime_type:'application/pdf', size_bytes:200, created_at:'2025-01-02T00:00:00Z', performed_date:'' },
+  ...Array.from({ length:25 }, (_, index) => ({
+    attachment_id:index + 3, tool_id:1, kind:'review', slot:0,
+    dropbox_path:`/Adjuntos/revision-${index + 1}.pdf`, name:`revision-${index + 1}.pdf`, mime_type:'application/pdf', size_bytes:300,
+    created_at:`2025-02-${String(index + 1).padStart(2, '0')}T00:00:00Z`,
+    performed_date:`2025-02-${String(index + 1).padStart(2, '0')}`,
+  })),
+];
+const attachmentState = getState(doc, '/Modelo_inventario.xlsx').tools.find(tool => tool.id === 1);
+assert.equal(attachmentState.technical_sheet_path, '/Adjuntos/ficha.pdf');
+assert.equal(attachmentState.technical_sheet_name, 'ficha.pdf');
+assert.equal(attachmentState.manual_path, '/Adjuntos/manual.pdf', 'La ficha técnica no debe sustituir el manual existente.');
+assert.equal(attachmentState.reviews.length, 25, 'No debe haber límite artificial de revisiones.');
+assert.equal(attachmentState.reviews[0].date, '2025-02-25', 'El historial se muestra de más reciente a más antiguo.');
+assert.equal(attachmentState.reviews.at(-1).date, '2025-02-01');
+const attachmentRoundtrip = parseWorkbook(serializeWorkbook(doc));
+assert.equal(attachmentRoundtrip.attachments.length, 27);
+assert.equal(attachmentRoundtrip.attachments.find(item => item.kind === 'review').performed_date, '2025-02-01');
+assert.equal(attachmentRoundtrip.control.schema_version, '1.3');
+const attachmentWorkbook = XLSX.read(serializeWorkbook(doc), { type:'array' });
+assert.deepEqual(XLSX.utils.sheet_to_json(attachmentWorkbook.Sheets.Adjuntos, { header:1 })[0], ['attachment_id','tool_id','kind','slot','dropbox_path','name','mime_type','size_bytes','created_at','performed_date']);
+const technicalSheetRemoval = mutateDoc(doc, 'remove_attachment', { tool_id:1, kind:'technical_sheet' });
+assert.equal(technicalSheetRemoval.result.removed_path, '/Adjuntos/ficha.pdf');
+assert.equal(getState(doc, '/Modelo_inventario.xlsx').tools.find(tool => tool.id === 1).technical_sheet_path, '');
+assert.equal(doc.attachments.filter(item => item.kind === 'review').length, 25, 'Quitar la ficha técnica no debe borrar revisiones anteriores.');
+
 const importNotesDoc = freshDoc();
 importNotesDoc.control.import_notes = JSON.stringify(['Nota de revisión de ejemplo']);
 const importNotesRoundtrip = parseWorkbook(serializeWorkbook(importNotesDoc));
@@ -209,7 +248,7 @@ assert.equal(doc.locations.find(location => location.location_id === historicalL
 assert.equal(doc.locations.find(location => location.location_id === historicalLocationId).client_tax_id, 'CIF-HISTÓRICO-01');
 const historyAfterLocationEdit = JSON.stringify(queryLocation(doc, { location_id:historicalLocationId, date:'2026-12-09' }));
 const clientDeletionRoundtrip = parseWorkbook(serializeWorkbook(doc));
-assert.equal(clientDeletionRoundtrip.control.schema_version, '1.2', 'La función no debe cambiar el esquema XLSX 1.2.');
+assert.equal(clientDeletionRoundtrip.control.schema_version, '1.3', 'El esquema 1.3 incorpora la fecha realizada de cada revisión.');
 assert.equal(clientDeletionRoundtrip.clients.some(client => client.client_id === clientToDelete), false);
 assert.equal(clientDeletionRoundtrip.locations.find(location => location.location_id === historicalLocationId).client_id, null);
 assert.equal(clientDeletionRoundtrip.locations.find(location => location.location_id === historicalLocationId).client_name, 'Nombre histórico anterior');
@@ -260,7 +299,7 @@ for (const [sheet, headers] of Object.entries({
   Localizaciones:['location_id','name','kind','active','notes','created_at','client_id','client_name','client_tax_id','maps_url'],
   Herramientas:['tool_id','code','tracking_type','name','category','brand','model','serial','manufacture_date','purchase_date','expiry_date','expiry_ignored','attributes_json','notes','unit','minimum_stock','active','deactivated_at','deactivation_reason','source_file'],
   Movimientos:['movement_id','tool_id','effective_date','movement_type','from_location_id','to_location_id','quantity','responsible','due_date','notes','created_at'],
-  Adjuntos:['attachment_id','tool_id','kind','slot','dropbox_path','name','mime_type','size_bytes','created_at'],
+  Adjuntos:['attachment_id','tool_id','kind','slot','dropbox_path','name','mime_type','size_bytes','created_at','performed_date'],
 })) assert.deepEqual(XLSX.utils.sheet_to_json(resetWorkbook.Sheets[sheet], { header:1 })[0], headers, `El reinicio debe mantener los encabezados de ${sheet}.`);
 assert.equal(parseWorkbook(serializeWorkbook(doc)).control.import_notes, '[]');
 
