@@ -643,8 +643,7 @@ function renderDashboard() {
 }
 
 function renderInventory() {
-  const actions = `<button class="button button-quiet" data-action="export-csv" type="button"><svg viewBox="0 0 24 24"><path d="M12 3v11m0 0 4-4m-4 4-4-4"/><path d="M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>Exportar CSV</button>
-    <button class="button button-secondary" data-action="inventory-report" type="button">▤ Generar informe</button>
+  const actions = `<button class="button button-secondary" data-action="inventory-report" type="button">▤ Generar informe</button>
     <button class="button button-secondary" data-action="create-quantity" type="button">＋ Artículo por cantidad</button>
     <button class="button button-primary" data-action="create-individual" type="button">＋ Nueva herramienta</button>`;
   return `${header(...PAGE_INFO.inventory, actions)}
@@ -871,7 +870,7 @@ function renderLocationRows() {
 }
 
 function renderMovements() {
-  const actions = `<button class="button button-quiet" data-action="export-movements" type="button"><svg viewBox="0 0 24 24"><path d="M12 3v11m0 0 4-4m-4 4-4-4"/><path d="M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>Exportar historial</button><button class="button button-primary" data-action="assign-tool" type="button">＋ Registrar traslado</button>`;
+  const actions = `<button class="button button-primary" data-action="assign-tool" type="button">＋ Registrar traslado</button>`;
   return `${header(...PAGE_INFO.movements, actions)}
     <section class="panel">
       <div class="list-toolbar"><div class="search-field"><svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.5 4.5"/></svg><input id="movementSearch" type="search" value="${escapeHtml(movementQuery)}" placeholder="Buscar por código, herramienta, lugar o nota…" aria-label="Buscar movimientos"></div><span id="movementCount" class="list-count"></span></div>
@@ -1800,14 +1799,6 @@ window.addEventListener('obrastock:operation-progress', event => setOperationPro
 function openBackup() {
   postAction('backup').then(result => toast(`Copia guardada en ${result.folder}/${result.name}`)).catch(error => toast(error.message, 'error'));
 }
-function csvEscape(value) { return `"${String(value ?? '').replace(/"/g, '""')}"`; }
-function downloadCsv(filename, rows) {
-  const text = '\ufeff' + rows.map(row => row.map(csvEscape).join(';')).join('\r\n');
-  const blob = new Blob([text], { type:'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a'); a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
 async function copyTextToClipboard(text) {
   try {
     if (window.isSecureContext && navigator.clipboard?.writeText) {
@@ -2117,25 +2108,6 @@ function printInventoryReport() {
   setInventoryReportPageOrientation(report.classList.contains('report-page-portrait') ? 'portrait' : 'landscape');
   window.print();
 }
-function exportInventoryCsv() {
-  const rows = [['Código interno','Nombre','Categoría','Control','Marca','Modelo','Nº serie','Localización','Cantidad','Unidad','Activo','Fecha fabricación','Fecha compra','Fecha caducidad','Aviso caducidad','Responsable','Devolución prevista','Observaciones']];
-  state.tools.forEach(tool => {
-    if (tool.tracking_type === 'individual') {
-      rows.push([tool.code,tool.name,tool.category,'Individual',tool.brand,tool.model,tool.serial,tool.current_location_name || 'Sin ubicación',1,'ud.',tool.active?'Sí':'No',tool.manufacture_date,tool.purchase_date,tool.expiry_date,tool.expiry_ignored?'Silenciado':(tool.expired?'Vencida':'Supervisada'),tool.responsible,tool.due_date,tool.notes]);
-    } else {
-      const entries = Object.entries(tool.stock_by_location || {});
-      if (!entries.length) rows.push(['',tool.name,tool.category,'Por cantidad','','','','Sin existencias',0,tool.unit,tool.active?'Sí':'No','','','','','','',tool.notes]);
-      entries.forEach(([id, qty]) => rows.push(['',tool.name,tool.category,'Por cantidad','','','',''+locationName(id),qty,tool.unit,tool.active?'Sí':'No','','','','','','',tool.notes]));
-    }
-  });
-  downloadCsv(`inventario_herramientas_${todayISO()}.csv`, rows);
-}
-function exportMovementsCsv() {
-  const rows = [['Fecha','Código','Herramienta','Movimiento','Origen','Destino','Cantidad','Unidad','Responsable','Devolución prevista','Observaciones']];
-  state.movements.forEach(m => rows.push([m.date,m.tool_code,m.tool_name,movementLabel(m.movement_type),m.from_name,m.to_name,m.quantity,m.unit,m.responsible,m.due_date,m.notes]));
-  downloadCsv(`historial_movimientos_${todayISO()}.csv`, rows);
-}
-
 async function handleAction(action, id) {
   switch (action) {
     case 'create-individual': openAddIndividual(); break;
@@ -2179,8 +2151,6 @@ async function handleAction(action, id) {
     case 'build-inventory-report': await generateInventoryReportPreview(); break;
     case 'back-inventory-report-filters': openInventoryReportModal(inventoryReportFilterDraft); break;
     case 'print-inventory-report': printInventoryReport(); break;
-    case 'export-csv': exportInventoryCsv(); break;
-    case 'export-movements': exportMovementsCsv(); break;
     case 'go-locations': showPage('locations'); break;
     case 'go-movements': showPage('movements'); break;
     case 'query': showPage('queries'); break;

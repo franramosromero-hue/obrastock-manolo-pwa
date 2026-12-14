@@ -1,9 +1,10 @@
-# ObraStock PWA 0.4.29 · guía rápida
+# ObraStock PWA 0.4.30 · guía rápida
 
 ## Qué cambia
 
 Esta versión es una **aplicación web instalable e independiente en cada dispositivo**. Ya no necesita que el Mac actúe como servidor: el iPad y el Mac abren su propia instalación y cada uno se conecta directamente a Dropbox. El libro XLSX de Dropbox es la base compartida; usad solo un dispositivo a la vez.
 
+- En 0.4.30 se han retirado **Exportar CSV** de Inventario y **Exportar historial** de Movimientos, y se ha eliminado el código que generaba esas descargas. Se conservan los informes y las copias de seguridad.
 - En 0.4.29, los formularios para crear y editar fichas tienen dos pestañas: **Datos** y **Documentación e imágenes**. Puedes seleccionar los archivos antes de crear la ficha; al guardarla, primero se crea el registro y después se suben los adjuntos vinculados a Dropbox. **Añadir revisión periódica en PDF** aparece resaltado en la pestaña documental.
 - En 0.4.28, las pestañas inactivas quedan perfiladas. En cada revisión puedes **Editar** su fecha y mantener o sustituir opcionalmente el PDF; **Eliminar** pide confirmación, guarda el XLSX con control estricto de revisión y borra el archivo de Dropbox solo después del guardado y si ya no está referenciado. Si la misma revisión cambió remotamente, la app detiene la operación; los PDF compartidos se conservan. Se mantiene XLSX 1.3, sin migración.
 - Las fichas se dividen en pestañas independientes **Datos**, **Revisiones** y **Localizaciones y movimientos**. Cada historial se consulta en una tabla compacta con desplazamiento propio y cabecera fija; cada revisión ofrece **Previsualizar** en el visor PDF.

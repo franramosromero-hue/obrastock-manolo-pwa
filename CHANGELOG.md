@@ -1,6 +1,12 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # Registro de cambios de ObraStock PWA
 
+## 0.4.30 · 13 de diciembre de 2026
+
+- Retirados **Exportar CSV** de Inventario y **Exportar historial** de Movimientos.
+- Eliminado el código de serialización, descarga y enrutamiento dedicado a esas exportaciones. Se mantienen las copias de seguridad, los informes imprimibles y las acciones de gestión.
+- No cambia el esquema XLSX 1.3 ni se realizaron operaciones reales en Dropbox al preparar esta versión.
+
 ## 0.4.29 · 13 de diciembre de 2026
 
 - Los formularios de creación y edición se separan en pestañas **Datos** y **Documentación e imágenes**, con navegación accesible por teclado.
