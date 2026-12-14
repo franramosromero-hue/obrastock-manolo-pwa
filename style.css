@@ -277,6 +277,9 @@ select option{background:#17222c;color:#edf3f7}
 .detail-tab.is-active .detail-tab-count{border-color:rgba(86,214,189,.2);background:rgba(86,214,189,.1);color:#b6eee0}
 .detail-tab-panel{padding-top:14px}
 .detail-tab-panel[hidden]{display:none!important}
+.tool-form-tabs-nav{margin:0 0 3px}
+.tool-form-tab-panel{padding-top:13px}
+.attachment-tab-info{margin-bottom:2px}
 .detail-tab-panel-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}
 .detail-tab-panel-heading h3{margin:0;color:#e3ecef;font-size:12px;font-weight:700}
 .detail-tab-panel-heading p{margin:4px 0 0;color:#8b9ca7;font-size:9px;line-height:1.4}
@@ -402,7 +405,15 @@ select option{background:#17222c;color:#edf3f7}
 .attachment-remove{display:flex;align-items:center;gap:5px;color:#e29b9b;font-size:9px;white-space:nowrap;cursor:pointer}
 .attachment-remove input{accent-color:#dc7777;width:13px;height:13px;margin:0}
 .detail-attachments{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-bottom:13px}
-.review-date-field{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;max-width:260px;margin-top:7px}
+.review-uploader{gap:12px;padding:13px;border:1px solid rgba(86,214,189,.2);border-radius:11px;background:rgba(86,214,189,.04)}
+.review-uploader-summary{display:flex;align-items:center;gap:10px}
+.review-uploader-summary .status-dot{width:9px;height:9px;flex:none}
+.review-uploader-summary strong,.review-uploader-summary small{display:block}
+.review-uploader-summary strong{font-size:11px;font-weight:700;color:#d7eee9}
+.review-uploader-summary small{margin-top:3px;font-size:9px;color:var(--muted);line-height:1.4}
+.review-uploader-fields{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+.review-uploader-fields>small{font-size:9px;color:#82958f;line-height:1.4}
+.review-date-field{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;max-width:260px;margin-top:0}
 .review-edit-content{display:grid;gap:12px}
 .review-edit-current-document{min-width:0}
 .review-history-list{display:grid;gap:8px;max-height:360px;overflow:auto;margin-bottom:13px;padding:1px 2px 1px 0}

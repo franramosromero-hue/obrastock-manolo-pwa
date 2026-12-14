@@ -1,14 +1,21 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # Registro de cambios de ObraStock PWA
 
-## 0.4.28 · 9 de diciembre de 2026
+## 0.4.29 · 13 de diciembre de 2026
+
+- Los formularios de creación y edición se separan en pestañas **Datos** y **Documentación e imágenes**, con navegación accesible por teclado.
+- Es posible seleccionar PDFs e imágenes antes de crear la ficha. Al guardar, se crea primero la herramienta y después se suben y vinculan sus adjuntos; la selección de archivos permanece en el mismo formulario.
+- **Añadir revisión periódica en PDF** queda resaltado con un panel de color y borde para localizarlo con facilidad.
+- Sin cambios en el esquema XLSX 1.3 ni operaciones reales en Dropbox al preparar esta versión.
+
+## 0.4.28 · 13 de diciembre de 2026
 
 - Las pestañas inactivas de las fichas ahora aparecen perfiladas, para distinguirlas claramente de los encabezados de sección.
 - Cada revisión permite **Editar** su fecha y conservar o sustituir opcionalmente el PDF, y **Eliminar** la revisión con confirmación.
 - La escritura usa control estricto de revisión; si cambia la misma revisión en Dropbox, se detiene para no pisar el cambio remoto. Tras guardar, solo se borra el PDF anterior si ya no está referenciado; los archivos compartidos se conservan.
 - No cambia el esquema XLSX 1.3 ni se hizo ninguna operación en Dropbox al preparar este paquete.
 
-## 0.4.27 · 9 de diciembre de 2026
+## 0.4.27 · 13 de diciembre de 2026
 
 - Rediseñadas las fichas de herramientas con pestañas independientes **Datos**, **Revisiones** y **Localizaciones y movimientos**.
 - Los historiales se muestran en tablas compactas con desplazamiento propio y cabecera fija; cada fila de revisión incluye **Previsualizar** mediante el visor PDF existente.

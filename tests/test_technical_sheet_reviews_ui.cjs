@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const app = fs.readFileSync(require.resolve('../app.js'), 'utf8');
 const storage = fs.readFileSync(require.resolve('../storage.js'), 'utf8');
 const css = fs.readFileSync(require.resolve('../style.css'), 'utf8');
+const settingsCss = fs.readFileSync(require.resolve('../settings.css'), 'utf8');
 
 const addStart = app.indexOf('function openAddIndividual()');
 const addEnd = app.indexOf('function openAddQuantity()', addStart);
@@ -11,6 +12,24 @@ const addForm = app.slice(addStart, addEnd);
 assert.match(addForm, /attachmentEditor\(null, 'technical_sheet'\)/, 'El alta individual debe permitir adjuntar una Ficha técnica vigente.');
 assert.match(addForm, /reviewUploader\(\)/, 'El alta individual debe permitir registrar revisiones iniciales.');
 assert.match(addForm, /validateReviewUpload\(form\)/, 'La fecha se valida antes de crear la ficha.');
+assert.match(addForm, /const body = renderToolFormTabs\(dataPanel, documentationPanel\)/, 'El alta individual debe separar los datos y los adjuntos en pestañas del mismo formulario.');
+assert.match(addForm, /const created = await postAction\('add_tool'[\s\S]*?saveFormAttachments\(created\.id, form\)/, 'Los archivos elegidos antes de guardar se vinculan después de crear la ficha.');
+
+const quantityStart = app.indexOf('function openAddQuantity()');
+const quantityEnd = app.indexOf('function openEditTool(', quantityStart);
+const quantityAddForm = app.slice(quantityStart, quantityEnd);
+assert.match(quantityAddForm, /renderToolFormTabs\(dataPanel, documentationPanel\)/, 'El alta de artículos por cantidad también debe separar datos y documentación.');
+assert.match(quantityAddForm, /attachmentEditor\(null, 'manual'\)[\s\S]*?attachmentEditor\(null, 'image1'\)/, 'La pestaña documental del alta debe conservar el manual y las imágenes.');
+
+const formTabsStart = app.indexOf('function renderToolFormTabs(');
+const formTabsEnd = app.indexOf('function attachmentTabNotice(', formTabsStart);
+const formTabs = app.slice(formTabsStart, formTabsEnd);
+assert.match(formTabs, /role="tablist"[\s\S]*?data-form-tab="data"[\s\S]*?data-form-tab="documents"/, 'El formulario debe ofrecer pestañas accesibles de Datos y Documentación e imágenes.');
+assert.match(formTabs, /data-form-panel="data"[\s\S]*?data-form-panel="documents"[^>]*hidden/, 'La pestaña documental debe empezar oculta sin sacar sus campos del formulario.');
+assert.match(app, /function selectToolFormTab\([\s\S]*?aria-selected[\s\S]*?panel\.hidden = panel\.dataset\.formPanel !== selected/, 'Las pestañas del formulario deben actualizar estado accesible y mostrar un solo panel.');
+assert.match(app, /const tabSelector = tab\.hasAttribute\('data-form-tab'\)[\s\S]*?ArrowRight[\s\S]*?ArrowLeft[\s\S]*?tabs\[nextIndex\]\?\.click\(\)/, 'Las pestañas del formulario deben admitir navegación con teclado.');
+assert.match(app, /Puedes seleccionar los archivos antes de crear la ficha[\s\S]*?primero se crea el registro y después se suben los adjuntos/, 'La interfaz debe explicar que los archivos se pueden elegir antes de crear la ficha y se suben tras crearla.');
+assert.match(app, /class="[^"]*review-uploader[\s\S]*?review-uploader-summary[\s\S]*?status-dot[\s\S]*?Añadir revisión periódica en PDF/, 'La sección para añadir una revisión periódica debe destacarse visualmente.');
 
 const editStart = app.indexOf('function openEditTool(');
 const editEnd = app.indexOf('function locationClientSelectionMarkup(', editStart);
@@ -54,6 +73,9 @@ assert.match(storage, /action === 'update_review' \|\| action === 'delete_review
 assert.match(storage, /sameReviewEntry\(originalReview, latestReview\)[\s\S]*?deleteLinkedAttachmentFiles\(\[removePath\], documentData\.attachments, prefs\.attachmentsPath\)/, 'Las ediciones concurrentes deben proteger la fila revisada y limpiar el PDF solo tras guardar y comprobar referencias.');
 assert.match(storage, /async function updateReview\(attachmentId, performedDate, file = null\)[\s\S]*?runAction\('update_review'[\s\S]*?uploadAttachment\(review\.tool_id, 'review', file, performedDate, reviewId\)/, 'La API de almacenamiento debe permitir editar la fecha y reemplazar opcionalmente el PDF.');
 assert.match(css, /\.detail-tab:not\(\.is-active\)\{[^}]*border-color:#394c58/, 'Las pestañas inactivas deben aparecer perfiladas.');
+assert.match(css, /\.review-uploader\{[^}]*border:1px solid rgba\(86,214,189,.2\)[^}]*background:rgba\(86,214,189,.04\)/, 'La zona de alta de revisión debe tener un panel destacado.');
+assert.match(settingsCss, /html\[data-theme="light"\] \.review-uploader-summary strong\{color:#20574d\}/, 'El panel de revisión debe conservar contraste en el tema claro.');
+assert.match(settingsCss, /html\[data-theme="light"\] \.tool-form-tabs \.detail-tab\.is-active/, 'Las nuevas pestañas deben adaptarse al tema claro.');
 assert.match(css, /\.detail-history-table-wrap\{[^}]*max-height:[^}]*overflow:auto/, 'Cada historial debe tener una zona propia de desplazamiento.');
 assert.match(css, /\.detail-history-table th\{[^}]*position:sticky;top:0/, 'Las cabeceras de las tablas deben permanecer fijas al recorrer el historial.');
 assert.match(css, /\.detail-location-table\{min-width:/, 'La tabla de movimientos debe conservar sus columnas y permitir desplazamiento horizontal en móvil.');

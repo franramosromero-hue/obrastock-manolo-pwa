@@ -1024,10 +1024,30 @@ function fileUrl(relativePath) { return '#'; }
 async function uploadAttachment(toolId, kind, file, performedDate = '') {
   return window.ObraStore.uploadAttachment(toolId, kind, file, performedDate);
 }
+function selectToolFormTab(tab) {
+  const group = tab?.closest('.tool-form-tabs');
+  if (!group) return;
+  const selected = tab.dataset.formTab;
+  group.querySelectorAll('[data-form-tab]').forEach(item => {
+    const isSelected = item.dataset.formTab === selected;
+    item.classList.toggle('is-active', isSelected);
+    item.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+    item.tabIndex = isSelected ? 0 : -1;
+  });
+  group.querySelectorAll('[data-form-panel]').forEach(panel => {
+    panel.hidden = panel.dataset.formPanel !== selected;
+  });
+}
 function validateReviewUpload(form) {
   const file = form.querySelector('[name="review_file"]')?.files?.[0];
-  const date = form.querySelector('[name="review_date"]')?.value || '';
-  if (file && !date) throw new Error('Indica la fecha en la que se realizó la revisión antes de guardar el PDF.');
+  const dateInput = form.querySelector('[name="review_date"]');
+  const date = dateInput?.value || '';
+  if (file && !date) {
+    const documentsTab = form.querySelector('[data-form-tab="documents"]');
+    if (documentsTab) selectToolFormTab(documentsTab);
+    dateInput?.focus();
+    throw new Error('Indica la fecha en la que se realizó la revisión antes de guardar el PDF.');
+  }
 }
 async function saveFormAttachments(toolId, form) {
   const errors = [];
@@ -1070,14 +1090,37 @@ function attachmentEditor(tool, kind) {
   const existing = path ? `<div class="attachment-current">${isPdf ? `<span class="attachment-file-icon">PDF</span>` : `<button class="attachment-thumb-button" type="button" ${previewData} aria-label="Vista previa de ${escapeHtml(label)}"><img class="attachment-thumb" data-dropbox-image="${escapeHtml(path)}" alt="${escapeHtml(label)} de ${escapeHtml(tool?.name || 'la herramienta')}"></button>`}<div class="attachment-current-info"><button class="attachment-preview-link" type="button" ${previewData}>${escapeHtml(previewName)}</button><small>Archivo guardado en Dropbox · pulsa para previsualizar</small></div><label class="attachment-remove"><input type="checkbox" name="${removeName}" value="1"> Quitar</label></div>` : '';
   return `<div class="form-field full"><label for="${fieldName}">${label}</label><input id="${fieldName}" name="${fieldName}" type="file" accept="${accept}"><small>${help}</small>${existing}</div>`;
 }
+function renderToolFormTabs(dataContent, documentationContent) {
+  return `<div class="tool-form-tabs">
+    <div class="detail-tabs tool-form-tabs-nav" role="tablist" aria-label="Secciones de la ficha">
+      <button class="detail-tab is-active" id="toolFormTabData" type="button" role="tab" data-form-tab="data" aria-selected="true" aria-controls="toolFormPanelData" tabindex="0"><span class="detail-tab-label">Datos</span></button>
+      <button class="detail-tab" id="toolFormTabDocuments" type="button" role="tab" data-form-tab="documents" aria-selected="false" aria-controls="toolFormPanelDocuments" tabindex="-1"><span class="detail-tab-label">Documentación e imágenes</span></button>
+    </div>
+    <section class="detail-tab-panel tool-form-tab-panel" id="toolFormPanelData" data-form-panel="data" role="tabpanel" aria-labelledby="toolFormTabData" tabindex="0">${dataContent}</section>
+    <section class="detail-tab-panel tool-form-tab-panel" id="toolFormPanelDocuments" data-form-panel="documents" role="tabpanel" aria-labelledby="toolFormTabDocuments" tabindex="0" hidden>${documentationContent}</section>
+  </div>`;
+}
+function attachmentTabNotice(isNew) {
+  const message = isNew
+    ? 'Puedes seleccionar los archivos antes de crear la ficha. Al guardarla, primero se crea el registro y después se suben los adjuntos a Dropbox vinculados a esta herramienta.'
+    : 'Selecciona aquí los archivos que quieras añadir o reemplazar. Se guardarán en Dropbox al guardar la ficha; lo que no cambies se conserva.';
+  return `<div class="form-field full"><div class="inline-info attachment-tab-info"><span class="info-badge">i</span><span>${message}</span></div></div>`;
+}
 function reviewUploader() {
-  return `<div class="form-field full review-uploader"><label for="review_file">Añadir revisión periódica en PDF</label><input id="review_file" name="review_file" type="file" accept=".pdf,application/pdf"><div class="review-date-field"><label for="review_date">Fecha en la que se realizó</label><input id="review_date" name="review_date" type="date"></div><small>PDF de hasta 30 MB. La fecha es obligatoria al adjuntar un PDF. Cada revisión se añade al historial y no reemplaza las anteriores.</small></div>`;
+  return `<section class="form-field full review-uploader" aria-labelledby="reviewUploaderHeading">
+    <div class="review-uploader-summary"><span class="status-dot" aria-hidden="true"></span><span><strong id="reviewUploaderHeading">Añadir revisión periódica en PDF</strong><small>Registra una nueva revisión en el historial sin sustituir las anteriores.</small></span></div>
+    <div class="review-uploader-fields">
+      <div class="form-field full"><label for="review_file">Documento PDF</label><input id="review_file" name="review_file" type="file" accept=".pdf,application/pdf"><small>PDF de hasta 30 MB. La fecha es obligatoria si seleccionas un archivo.</small></div>
+      <div class="review-date-field"><label for="review_date">Fecha en la que se realizó</label><input id="review_date" name="review_date" type="date"></div>
+      <small>Cada revisión se añade al historial y no reemplaza las anteriores.</small>
+    </div>
+  </section>`;
 }
 
 function openAddIndividual() {
   if (!activeLocations().length) { toast('Añade primero una localización activa.', 'error'); showPage('locations'); return; }
   const locOptions = locationOptions('', false, 'Sin ubicación por ahora');
-  const body = `<div class="form-grid">
+  const dataPanel = `<div class="form-grid">
     <div class="form-section-title">Datos principales</div>
     ${field('Código interno', 'code', '', { required:true, placeholder:'Ejemplo: TR-01', help:'Debe ser único para cada máquina o herramienta.' })}
     ${field('Nombre / tipo', 'name', '', { required:true, placeholder:'Ejemplo: Tronzadora' })}
@@ -1096,7 +1139,9 @@ function openAddIndividual() {
     <div class="form-section-title">Características y notas</div>
     ${textareaField('Características específicas', 'attributes', '', { full:true, rows:3, placeholder:'Una por línea, por ejemplo:\nPicador: Sí\nHomologado para uso horizontal: Sí', help:'Añade aquí atributos que varían según el tipo de herramienta.' })}
     ${textareaField('Observaciones', 'notes', '', { full:true, rows:2, placeholder:'Detalles adicionales, estado u otra información…' })}
-    <div class="form-section-title">Documentación e imágenes · PDF y hasta 3 fotos</div>
+  </div>`;
+  const documentationPanel = `<div class="form-grid">
+    ${attachmentTabNotice(true)}
     ${attachmentEditor(null, 'manual')}
     ${attachmentEditor(null, 'technical_sheet')}
     ${attachmentEditor(null, 'image1')}
@@ -1104,7 +1149,8 @@ function openAddIndividual() {
     ${attachmentEditor(null, 'image3')}
     ${reviewUploader()}
   </div>`;
-  openModal({ title:'Nueva máquina o herramienta', description:'Crea una ficha individual. La ubicación inicial es opcional: también puedes registrarla después con un traslado.', body, submitText:'Crear ficha', onSubmit:async (fd, form) => {
+  const body = renderToolFormTabs(dataPanel, documentationPanel);
+  openModal({ title:'Nueva máquina o herramienta', description:'Crea una ficha individual. La ubicación inicial es opcional: también puedes registrarla después con un traslado.', body, wide:true, submitText:'Crear ficha', onSubmit:async (fd, form) => {
     validateReviewUpload(form);
     const created = await postAction('add_tool', { ...formObject(fd), tracking_type:'individual', initial_notes:'' });
     const errors = await saveFormAttachments(created.id, form);
@@ -1114,7 +1160,7 @@ function openAddIndividual() {
 function openAddQuantity() {
   if (!activeLocations().length) { toast('Añade primero una localización activa.', 'error'); showPage('locations'); return; }
   const locOptions = locationOptions('', false, 'Selecciona dónde está');
-  const body = `<div class="inline-info" style="margin-bottom:13px"><span class="info-badge">i</span><span>Usa este formulario para material que no necesita un código por unidad, como las ranas. Las entradas, devoluciones y traslados se registran como cantidades.</span></div>
+  const dataPanel = `<div class="inline-info tool-quantity-info"><span class="info-badge">i</span><span>Usa este formulario para material que no necesita un código por unidad, como las ranas. Las entradas, devoluciones y traslados se registran como cantidades.</span></div>
     <div class="form-grid">
       ${field('Nombre del material', 'name', '', { required:true, placeholder:'Ejemplo: Ranas' })}
       ${field('Tipo / categoría', 'category', '', { placeholder:'Ejemplo: Tensores' })}
@@ -1125,13 +1171,16 @@ function openAddQuantity() {
       ${selectField('Localización inicial', 'initial_location_id', locOptions, { help:'Obligatoria si registras una cantidad mayor que cero.' })}
       ${field('Fecha de entrada', 'initial_date', todayISO(), { type:'date' })}
       ${textareaField('Observaciones', 'notes', '', { full:true, rows:2, placeholder:'Detalles del material' })}
-      <div class="form-section-title">Manual e imágenes · PDF y hasta 3</div>
-      ${attachmentEditor(null, 'manual')}
-      ${attachmentEditor(null, 'image1')}
+    </div>`;
+  const documentationPanel = `<div class="form-grid">
+    ${attachmentTabNotice(true)}
+    ${attachmentEditor(null, 'manual')}
+    ${attachmentEditor(null, 'image1')}
     ${attachmentEditor(null, 'image2')}
     ${attachmentEditor(null, 'image3')}
-    </div>`;
-  openModal({ title:'Nuevo artículo por cantidad', description:'Una sola ficha por tipo de material; el stock se calcula con sus movimientos.', body, submitText:'Crear artículo', onSubmit:async (fd, form) => {
+  </div>`;
+  const body = renderToolFormTabs(dataPanel, documentationPanel);
+  openModal({ title:'Nuevo artículo por cantidad', description:'Una sola ficha por tipo de material; el stock se calcula con sus movimientos.', body, wide:true, submitText:'Crear artículo', onSubmit:async (fd, form) => {
     const created = await postAction('add_tool', { ...formObject(fd), tracking_type:'cantidad' });
     const errors = await saveFormAttachments(created.id, form);
     return errors.length ? { message:`El artículo se creó, pero no se pudieron guardar todos los adjuntos: ${errors.join(' · ')}`, type:'error' } : 'Artículo de stock añadido.';
@@ -1140,9 +1189,10 @@ function openAddQuantity() {
 function openEditTool(id) {
   const tool = getTool(id);
   if (!tool) return;
-  let body;
+  let dataPanel;
+  let documentationPanel;
   if (tool.tracking_type === 'individual') {
-    body = `<div class="form-grid">
+    dataPanel = `<div class="form-grid">
       ${field('Código interno', 'code', tool.code, { required:true })}
       ${field('Nombre / tipo', 'name', tool.name, { required:true })}
       ${field('Categoría', 'category', tool.category)}
@@ -1155,7 +1205,9 @@ function openEditTool(id) {
       <div class="form-field full"><input type="hidden" name="expiry_ignored" value="0"><label class="check-line"><input type="checkbox" name="expiry_ignored" value="1" ${tool.expiry_ignored ? 'checked' : ''}> No volver a avisar de la caducidad de este artículo</label><small>La ficha seguirá activa; solo se silencia el aviso.</small></div>
       ${textareaField('Características específicas', 'attributes', attributesToText(tool.attributes), { full:true, rows:3, placeholder:'Picador: Sí' })}
       ${textareaField('Observaciones', 'notes', tool.notes, { full:true, rows:2 })}
-      <div class="form-section-title">Documentación e imágenes · PDF y hasta 3 fotos</div>
+    </div>`;
+    documentationPanel = `<div class="form-grid">
+      ${attachmentTabNotice(false)}
       ${attachmentEditor(tool, 'manual')}
       ${attachmentEditor(tool, 'technical_sheet')}
       ${attachmentEditor(tool, 'image1')}
@@ -1164,22 +1216,25 @@ function openEditTool(id) {
       ${reviewUploader()}
     </div>`;
   } else {
-    body = `<div class="form-grid">
+    dataPanel = `<div class="form-grid">
       ${field('Nombre del material', 'name', tool.name, { required:true })}
       ${field('Tipo / categoría', 'category', tool.category)}
       ${field('Unidad', 'unit', tool.unit, { required:true })}
       ${field('Avisar si el total llega a', 'minimum_stock', String(tool.minimum_stock || 0), { type:'number', min:'0', step:'any', help:'0 desactiva el aviso.' })}
       ${textareaField('Observaciones', 'notes', tool.notes, { full:true, rows:3 })}
       <div class="form-field full"><div class="inline-info"><span class="info-badge">i</span><span>El stock no se corrige aquí: registra una entrada, salida o traslado para conservar el historial.</span></div></div>
-      <div class="form-section-title">Manual e imágenes · PDF y hasta 3</div>
+    </div>`;
+    documentationPanel = `<div class="form-grid">
+      ${attachmentTabNotice(false)}
       ${attachmentEditor(tool, 'manual')}
       ${attachmentEditor(tool, 'image1')}
       ${attachmentEditor(tool, 'image2')}
       ${attachmentEditor(tool, 'image3')}
     </div>`;
   }
-  openModal({ title:'Editar ficha', description:tool.code ? `${tool.code} · ${tool.name}` : `${tool.name} · control por cantidades`, body, submitText:'Guardar cambios', onSubmit:async (fd, form) => {
-    validateReviewUpload(form);
+  const body = renderToolFormTabs(dataPanel, documentationPanel);
+  openModal({ title:'Editar ficha', description:tool.code ? `${tool.code} · ${tool.name}` : `${tool.name} · control por cantidades`, body, wide:true, submitText:'Guardar cambios', onSubmit:async (fd, form) => {
+    if (tool.tracking_type === 'individual') validateReviewUpload(form);
     await postAction('update_tool', { ...formObject(fd), id:tool.id });
     const errors = await saveFormAttachments(tool.id, form);
     return errors.length ? { message:`La ficha se guardó, pero no se pudieron guardar todos los adjuntos: ${errors.join(' · ')}`, type:'error' } : 'Ficha actualizada.';
@@ -2231,13 +2286,16 @@ $('#modalRoot').addEventListener('click', event => {
     });
     return;
   }
+  const formTab = event.target.closest('[data-form-tab]');
+  if (formTab) { selectToolFormTab(formTab); return; }
   const button = event.target.closest('[data-action]');
   if (button) handleAction(button.dataset.action, button.dataset.id || button.dataset.theme || '').catch(error => toast(error.message, 'error'));
 });
 $('#modalRoot').addEventListener('keydown', event => {
-  const tab = event.target.closest('[data-detail-tab]');
+  const tab = event.target.closest('[data-detail-tab],[data-form-tab]');
   if (!tab) return;
-  const tabs = [...$('#modalRoot').querySelectorAll('[data-detail-tab]')];
+  const tabSelector = tab.hasAttribute('data-form-tab') ? '[data-form-tab]' : '[data-detail-tab]';
+  const tabs = [...$('#modalRoot').querySelectorAll(tabSelector)];
   const currentIndex = tabs.indexOf(tab);
   let nextIndex = currentIndex;
   if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % tabs.length;
