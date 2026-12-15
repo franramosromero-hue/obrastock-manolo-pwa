@@ -4,13 +4,15 @@
 
 Este paquete es una web estática: no requiere servidor de aplicación, Python ni base de datos. Se puede guardar en un repositorio **público** (por ejemplo, GitHub) y activar GitHub Pages. Publica el contenido de esta carpeta como sitio; conserva las rutas relativas, `vendor/`, iconos, `manifest.webmanifest` y `sw.js`.
 
-### Preparar una instalación para 0.4.30
+### Preparar una instalación para 0.4.31
 
-Sustituye el contenido publicado por todos los archivos de este paquete, conservando las rutas relativas, incluida la carpeta `vendor/`; no publiques solo `index.html`. Si GitHub Pages y Dropbox ya están configurados, no vuelvas a configurar OAuth ni cambies la App Key. Espera a que termine el despliegue y abre ObraStock desde el icono instalado. La aplicación comprueba el service worker al arrancar y debe recargarse una vez si activa una versión nueva, después de completar la carga inicial. La 0.4.30 elimina de la interfaz **Exportar CSV** en Inventario y **Exportar historial** en Movimientos, junto con las rutinas dedicadas a descargar esos archivos. Se mantienen las copias de seguridad y los informes imprimibles. No cambia el esquema XLSX 1.3 ni actualiza el libro por sí mismo.
+Sustituye el contenido publicado por todos los archivos de este paquete, conservando las rutas relativas, incluida la carpeta `vendor/`; no publiques solo `index.html`. Si GitHub Pages y Dropbox ya están configurados, no vuelvas a configurar OAuth ni cambies la App Key. Espera a que termine el despliegue y abre ObraStock desde el icono instalado. La aplicación comprueba el service worker al arrancar y debe recargarse una vez si activa una versión nueva, después de completar la carga inicial. La 0.4.31 permite revertir salidas de stock desde la ficha de material, conserva intactas las filas originales y registra cada corrección con `movement_type = Revertido` y `reversal_of_movement_id`. El esquema XLSX pasa de 1.3 a 1.4; los libros antiguos siguen siendo legibles y, antes de la primera escritura que los migre, ObraStock crea una copia completa de seguridad incluso si las copias automáticas están desactivadas. La subida del libro sigue protegida por la revisión estricta de Dropbox. La 0.4.30 retiró las dos exportaciones CSV; se mantienen las copias y los informes imprimibles.
+
+Antes de guardar el libro compartido en formato 1.4, actualiza y recarga ObraStock en todos los dispositivos que lo usan. Un cliente antiguo puede no conservar columnas que desconoce. La preparación y las pruebas de este paquete no accedieron a Dropbox real ni modificaron el libro alojado.
 
 Si el cambio visual no aparece tras abrir la versión publicada, usa **Configuración → Limpiar caché de ObraStock y recargar** con Internet. La acción borra únicamente cachés que empiezan por `obrastock-pwa-`, descarga el shell completo antes de sustituir la caché activa y no toca los datos de Dropbox ni las cachés de otras aplicaciones del mismo origen. Si persiste, anota el dispositivo, sistema operativo, navegador y URL publicada para reproducir el caso.
 
-La 0.4.28 conserva las pestañas **Datos**, **Revisiones** y **Localizaciones y movimientos**, perfila las pestañas inactivas y mantiene las tablas compactas con desplazamiento propio y cabecera fija, además de **Previsualizar** para cada revisión. Añade **Editar** para corregir la fecha y, opcionalmente, reemplazar el PDF; si no se selecciona otro, conserva el actual. **Eliminar** pide confirmación y solo borra el PDF de Dropbox después de guardar el XLSX y comprobar que ninguna otra fila lo referencia. Si la misma revisión cambió en Dropbox, la app detiene la operación para no pisar el cambio. Se mantiene el esquema 1.3 y las funciones de la 0.4.26: Ficha técnica PDF vigente reemplazable e historial de revisiones con fecha obligatoria. La columna `performed_date` de `Adjuntos` ya pertenece a la migración 1.3 de 0.4.26; este paquete no requiere otra migración.
+La 0.4.28 conserva las pestañas **Datos**, **Revisiones** y **Localizaciones y movimientos**, perfila las pestañas inactivas y mantiene las tablas compactas con desplazamiento propio y cabecera fija, además de **Previsualizar** para cada revisión. Añade **Editar** para corregir la fecha y, opcionalmente, reemplazar el PDF; si no se selecciona otro, conserva el actual. **Eliminar** pide confirmación y solo borra el PDF de Dropbox después de guardar el XLSX y comprobar que ninguna otra fila lo referencia. Si la misma revisión cambió en Dropbox, la app detiene la operación para no pisar el cambio. Se mantiene el esquema 1.3 y las funciones de la 0.4.26: Ficha técnica PDF vigente reemplazable e historial de revisiones con fecha obligatoria. La columna `performed_date` de `Adjuntos` pertenece a la migración 1.3 de 0.4.26; la 0.4.28 no necesitó otra migración.
 
 **Licencia del proyecto:** el código de ObraStock se ofrece bajo `AGPL-3.0-or-later`. El paquete incluye el texto oficial en `LICENSE`, el aviso en `COPYRIGHT` y una página `source.html` enlazada desde la interfaz. La licencia de SheetJS que está en `vendor/` sigue siendo Apache 2.0 y conserva su aviso independiente. La AGPL cubre el software, no el inventario privado, los adjuntos ni los tokens de Dropbox.
 
@@ -52,11 +54,13 @@ node --check storage.js
 node --check sw.js
 node tests/test_storage.cjs
 node tests/test_dropbox_store.cjs
+node tests/test_csv_export_removal.cjs
 node tests/test_service_worker.cjs
 node tests/test_import_notice.cjs
 node tests/test_cache_refresh.cjs
 node tests/test_destructive_actions_ui.cjs
 node tests/test_technical_sheet_reviews_ui.cjs
+node tests/test_stock_exit_reversal_ui.cjs
 node tests/test_inventory_report.cjs
 node tests/test_pwa_update_lifecycle.cjs
 ```

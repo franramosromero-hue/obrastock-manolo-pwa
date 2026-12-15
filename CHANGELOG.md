@@ -1,6 +1,14 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # Registro de cambios de ObraStock PWA
 
+## 0.4.31 · 9 de diciembre de 2026
+
+- Añadida en **Localizaciones y movimientos** la casilla de selección de salidas de stock. Solo se pueden marcar salidas pendientes; entradas, traslados y otros movimientos no se ofrecen para revertir. **Revertir** empieza desactivado y se habilita al marcar una o varias salidas.
+- La reversión conserva intactas las filas originales y añade una fila por cada salida, con movimiento **Revertido**, la misma cantidad y como destino la localización de origen. `reversal_of_movement_id` vincula cada fila correctiva con su salida e impide revertirla dos veces.
+- Las salidas muestran **Salida de stock** como destino de presentación, sin crear localización ficticia ni alterar el destino vacío de la fila original.
+- El esquema XLSX pasa de 1.3 a 1.4 por la nueva columna de `Movimientos`. Los libros antiguos siguen siendo legibles; el primer guardado migra con una copia completa previa, incluso con política de copias manual, y mantiene el control estricto de revisión.
+- Pruebas sintéticas de almacenamiento, migración, selección, guardado condicional y conflicto de Dropbox simulado. No se realizaron operaciones reales en Dropbox ni en Google Drive.
+
 ## 0.4.30 · 13 de diciembre de 2026
 
 - Retirados **Exportar CSV** de Inventario y **Exportar historial** de Movimientos.

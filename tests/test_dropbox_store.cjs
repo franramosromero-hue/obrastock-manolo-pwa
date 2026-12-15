@@ -8,10 +8,31 @@ const XLSX = require('../vendor/xlsx.full.min.js');
 function fixtureBytes() {
   const wb = XLSX.utils.book_new();
   const sheets = {
-    Control: [['clave','valor'],['formato','ObraStock-XLSX-DB'],['schema_version','1.0'],['import_notes','[]']],
+    Control: [['clave','valor'],['formato','ObraStock-XLSX-DB'],['schema_version','1.4'],['import_notes','[]']],
     Localizaciones: [['location_id','name','kind','active','notes','created_at'],[1,'Almacén','almacen',true,'','2025-01-01T00:00:00Z']],
     Herramientas: [['tool_id','code','tracking_type','name','category','brand','model','serial','manufacture_date','purchase_date','expiry_date','expiry_ignored','attributes_json','notes','unit','minimum_stock','active','deactivated_at','deactivation_reason','source_file'],[1,'T-01','individual','Taladro de prueba','Taladro','','','','','','',false,'{}','','unidades',0,true,'','','']],
-    Movimientos: [['movement_id','tool_id','effective_date','movement_type','from_location_id','to_location_id','quantity','responsible','due_date','notes','created_at'],[1,1,'2025-01-01','alta',null,1,1,'','','','2025-01-01T00:00:00Z']],
+    Movimientos: [['movement_id','tool_id','effective_date','movement_type','from_location_id','to_location_id','quantity','responsible','due_date','notes','created_at','reversal_of_movement_id'],[1,1,'2025-01-01','alta',null,1,1,'','','','2025-01-01T00:00:00Z','']],
+    Adjuntos: [['attachment_id','tool_id','kind','slot','dropbox_path','name','mime_type','size_bytes','created_at']],
+  };
+  for (const [name, rows] of Object.entries(sheets)) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), name);
+  return new Uint8Array(XLSX.write(wb, { bookType:'xlsx', type:'array' }));
+}
+function stockFixtureBytes() {
+  const wb = XLSX.utils.book_new();
+  const sheets = {
+    Control: [['clave','valor'],['formato','ObraStock-XLSX-DB'],['schema_version','1.3'],['import_notes','[]']],
+    Localizaciones: [['location_id','name','kind','active','notes','created_at'],[1,'Almacén','almacen',true,'','2025-01-01T00:00:00Z']],
+    Herramientas: [
+      ['tool_id','code','tracking_type','name','category','brand','model','serial','manufacture_date','purchase_date','expiry_date','expiry_ignored','attributes_json','notes','unit','minimum_stock','active','deactivated_at','deactivation_reason','source_file'],
+      [1,'T-01','individual','Taladro de prueba','Taladro','','','','','','',false,'{}','','unidades',0,true,'','',''],
+      [2,'','cantidad','Ranas de prueba','Ranas','','','','','','',false,'{}','','unidades',0,true,'','',''],
+    ],
+    Movimientos: [
+      ['movement_id','tool_id','effective_date','movement_type','from_location_id','to_location_id','quantity','responsible','due_date','notes','created_at'],
+      [1,1,'2025-01-01','alta',null,1,1,'','','','2025-01-01T00:00:00Z'],
+      [2,2,'2025-01-01','entrada',null,1,15,'','','Existencias iniciales','2025-01-01T00:00:00Z'],
+      [3,2,'2025-01-02','salida',1,null,10,'','','Salida accidental','2025-01-02T00:00:00Z'],
+    ],
     Adjuntos: [['attachment_id','tool_id','kind','slot','dropbox_path','name','mime_type','size_bytes','created_at']],
   };
   for (const [name, rows] of Object.entries(sheets)) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), name);
@@ -21,13 +42,13 @@ function makeResponse(data, status = 200, headers = {}) {
   const body = data instanceof Uint8Array ? data : JSON.stringify(data);
   return new Response(body, { status, headers: { ...(data instanceof Uint8Array ? {} : { 'Content-Type':'application/json' }), ...headers } });
 }
-async function setupStore({ race = false, attachmentWriteRace = false, folderConflict = false, backupFailure = false, externalToolConflict = false, externalReviewConflict = false, folderListRace = false, resetCleanupRace = false, deleteCleanupRace = false, attachmentFiles = [], existingBackupFiles = [] } = {}) {
+async function setupStore({ race = false, attachmentWriteRace = false, folderConflict = false, backupFailure = false, externalToolConflict = false, externalReviewConflict = false, folderListRace = false, resetCleanupRace = false, deleteCleanupRace = false, attachmentFiles = [], existingBackupFiles = [], initialBytes = null } = {}) {
   const prefs = new Map();
   prefs.set('obrastock.dropbox.auth.v1', JSON.stringify({ access_token:'fake-access', refresh_token:'', expires_at:Date.now()+60*60*1000, account:null }));
   const localStorage = { getItem:k=>prefs.has(k)?prefs.get(k):null, setItem:(k,v)=>prefs.set(k,v), removeItem:k=>prefs.delete(k) };
   const session = new Map();
   const sessionStorage = { getItem:k=>session.has(k)?session.get(k):null, setItem:(k,v)=>session.set(k,v), removeItem:k=>session.delete(k) };
-  let activeBytes = fixtureBytes();
+  let activeBytes = initialBytes ? new Uint8Array(initialBytes) : fixtureBytes();
   let currentRev = 'rev-1';
   let metadataCalls = 0;
   const uploads = [];
@@ -215,7 +236,7 @@ async function setupStore({ race = false, attachmentWriteRace = false, folderCon
   const savedLocation = savedLocationRows.find(row=>row[savedLocationHeaders.indexOf('location_id')]===created.id);
   assert.equal(savedLocation[savedLocationHeaders.indexOf('maps_url')],testMapUrl,'El enlace de Google Maps debe guardarse en la columna opcional de Localizaciones.');
   assert.ok(reread.SheetNames.includes('Clientes'), 'La primera escritura migra el libro antiguo añadiendo la hoja Clientes.');
-  assert.equal(XLSX.utils.sheet_to_json(reread.Sheets.Control,{header:1}).find(row=>row[0]==='schema_version')[1],'1.3');
+  assert.equal(XLSX.utils.sheet_to_json(reread.Sheets.Control,{header:1}).find(row=>row[0]==='schema_version')[1],'1.4');
   const savedClient = await test.store.action('add_client',{name:'Cliente Dropbox de prueba',tax_id:'B90000001',municipality:'Sevilla'});
   const linkedLocation = await test.store.action('add_location',{name:'Obra con cliente',kind:'obra',client_id:savedClient.id});
   assert.equal(test.store.getState().clients.find(client=>client.id===savedClient.id).tax_id,'B90000001');
@@ -256,6 +277,33 @@ async function setupStore({ race = false, attachmentWriteRace = false, folderCon
   assert.ok(authUrl.searchParams.get('scope').includes('files.metadata.write'));
   assert.ok(authUrl.searchParams.get('scope').includes('files.content.write'));
   assert.ok(test.session.has('obrastock.dropbox.oauth_pending.v1'));
+
+  // Reversión de stock con libro XLSX 1.3 legado y escritura condicional de Dropbox.
+  const stockReversalTest = await setupStore({ initialBytes:stockFixtureBytes() });
+  stockReversalTest.store.savePrefs({ backupPolicy:'manual' });
+  const stockRevisionBefore = stockReversalTest.getRev();
+  assert.equal(stockReversalTest.store.getState().tools.find(tool=>tool.id===2).stock_by_location['1'],5);
+  const stockReversal = await stockReversalTest.store.action('reverse_stock_outs',{movement_ids:[3]});
+  assert.ok(stockReversalTest.backupFiles.size >= 2,'La migración de XLSX 1.3 debe crear una copia completa antes de la primera escritura incluso con copias automáticas desactivadas.');
+  assert.equal(stockReversal.reversed_count,1);
+  assert.equal(stockReversalTest.store.getState().tools.find(tool=>tool.id===2).stock_by_location['1'],15);
+  assert.equal(stockReversalTest.store.getState().movements.find(movement=>movement.id===3).can_reverse,false);
+  const stockReversalBook = XLSX.read(stockReversalTest.getBytes(),{type:'array'});
+  const stockMovementRows = XLSX.utils.sheet_to_json(stockReversalBook.Sheets.Movimientos,{header:1});
+  const stockMovementHeaders = stockMovementRows[0];
+  assert.ok(stockMovementHeaders.includes('reversal_of_movement_id'));
+  const savedReversalRow = stockMovementRows.find(row=>row[stockMovementHeaders.indexOf('movement_type')]==='revertido');
+  assert.equal(savedReversalRow[stockMovementHeaders.indexOf('reversal_of_movement_id')],3);
+  assert.equal(savedReversalRow[stockMovementHeaders.indexOf('to_location_id')],1);
+  assert.equal(savedReversalRow[stockMovementHeaders.indexOf('quantity')],10);
+  assert.equal(stockReversalTest.uploads.find(upload=>upload.path==='/Modelo_inventario.xlsx').mode.update,stockRevisionBefore,'La reversión conserva el guardado condicional por revisión estricta.');
+  assert.equal(XLSX.utils.sheet_to_json(stockReversalBook.Sheets.Control,{header:1}).find(row=>row[0]==='schema_version')[1],'1.4','El primer guardado migra el XLSX legado a 1.4.');
+
+  const stockReversalConflict = await setupStore({ initialBytes:stockFixtureBytes(), race:true });
+  stockReversalConflict.store.savePrefs({ backupPolicy:'manual' });
+  await assert.rejects(stockReversalConflict.store.action('reverse_stock_outs',{movement_ids:[3]}),error=>error.code==='DROPBOX_WORKBOOK_REVISION_CONFLICT' && error.synced,'Una edición remota concurrente debe detener la reversión sin sobrescribirla.');
+  assert.equal(stockReversalConflict.uploads.filter(upload=>upload.path==='/Modelo_inventario.xlsx').length,0,'No se debe guardar ninguna reversión tras un conflicto de revisión.');
+  assert.equal(stockReversalConflict.store.getState().tools.find(tool=>tool.id===2).stock_by_location['1'],5,'El stock remoto o previo debe quedar intacto tras el conflicto.');
 
   const conflict = await setupStore({race:true});
   let conflicted = false;
@@ -508,5 +556,5 @@ async function setupStore({ race = false, attachmentWriteRace = false, folderCon
   await assert.rejects(overlapResetTest.store.action('reset_database'),/se solapa con la carpeta de copias/,'El reinicio debe proteger cualquier copia que pudiera quedar dentro de Adjuntos.');
   assert.equal(overlapResetTest.store.getState().tools.length,1);
 
-  console.log('PASS: conflictos de Dropbox, eliminación segura de fichas inactivas y reinicio completo con Dropbox simulado, adjuntos y copias.');
+  console.log('PASS: reversión de salidas con migración XLSX 1.4 y Dropbox simulado; conflictos, eliminación segura y reinicio con adjuntos y copias.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

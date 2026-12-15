@@ -299,6 +299,18 @@ select option{background:#17222c;color:#edf3f7}
 .detail-review-table{min-width:630px}
 .detail-history-notes{min-width:150px;max-width:280px;white-space:pre-wrap;overflow-wrap:anywhere}
 .detail-location-table{min-width:1050px}
+.detail-reversal-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:0 0 9px;padding:8px 10px;border:1px solid rgba(86,214,189,.18);border-radius:9px;background:rgba(86,214,189,.045)}
+.detail-reversal-mode{display:flex;align-items:center;gap:7px;color:#b9d4d1;font-size:10px;font-weight:650;cursor:pointer}
+.detail-reversal-mode input[type=checkbox]{width:17px;height:17px;min-height:17px;margin:0;accent-color:var(--teal)}
+.detail-reversal-mode:focus-within{outline:2px solid var(--teal);outline-offset:3px;border-radius:4px}
+.detail-reversal-selection-status{color:#8fa5ad;font-size:9px;line-height:1.4}
+.detail-location-table .detail-reversal-selection-cell{width:42px;min-width:42px;text-align:center}
+.detail-location-table .detail-reversal-selection-cell input[type=checkbox]{width:17px;height:17px;min-height:17px;margin:0;accent-color:var(--teal);vertical-align:middle}
+.detail-location-table tbody tr.is-reversal-selected{background:rgba(86,214,189,.08)}
+.detail-modal-footer{display:flex;flex:1 1 auto;align-items:center;gap:8px;width:100%;min-width:0}
+.detail-tool-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0}
+.detail-reversal-button{margin-left:auto;white-space:nowrap}
+.modal-footer-custom .modal-footer-actions{flex:1 1 auto;min-width:0}
 .history-list{display:grid;gap:7px;max-height:260px;overflow:auto}
 .history-row{display:grid;grid-template-columns:72px 1fr;gap:10px;border:1px solid var(--line-soft);border-radius:9px;padding:9px 10px;background:rgba(255,255,255,.014)}
 .history-date{font-size:9px;color:#96a7b2;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}

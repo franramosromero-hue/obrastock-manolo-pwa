@@ -1,8 +1,10 @@
-# ObraStock PWA 0.4.30
+# ObraStock PWA 0.4.31
 
 Aplicación estática e instalable para inventario de herramientas, clientes y localizaciones. Cada instalación se ejecuta por separado en el iPad y el Mac; ambas se conectan directamente a Dropbox y comparten el libro XLSX y los adjuntos. No requiere mantener el Mac como servidor.
 
-La versión 0.4.30 retira los botones de exportación CSV de **Inventario** y **Movimientos**, junto con el código dedicado a esas descargas. Se mantienen las copias de seguridad, los informes imprimibles y todas las funciones de gestión. La 0.4.29 organiza los formularios de alta y edición en las pestañas **Datos** y **Documentación e imágenes**; puedes elegir archivos antes de crear la ficha, y al guardarla primero se crea el registro y después se suben sus adjuntos a Dropbox. **Añadir revisión periódica en PDF** queda resaltado. Se conserva el esquema XLSX 1.3, sin migración adicional. Consulta [`CHANGELOG.md`](CHANGELOG.md) para el detalle.
+La 0.4.31 permite revertir una o varias **salidas de stock** desde la pestaña **Localizaciones y movimientos** de la ficha: se seleccionan solo salidas pendientes, se conserva cada fila original y se añade un movimiento **Revertido** con la misma cantidad de vuelta al origen. La columna `reversal_of_movement_id` vincula la corrección con la salida y evita revertirla otra vez. La etiqueta **Salida de stock** se muestra como destino únicamente en pantalla, sin crear una localización ficticia. El esquema XLSX pasa de 1.3 a 1.4; los libros 1.3 siguen siendo legibles y, en el primer guardado de un libro antiguo, la app crea una copia completa de seguridad antes de migrarlo y conserva el control estricto de revisión de Dropbox.
+
+La 0.4.30 retiró los botones de exportación CSV de **Inventario** y **Movimientos**, junto con el código dedicado a esas descargas. La 0.4.29 organizó los formularios de alta y edición en las pestañas **Datos** y **Documentación e imágenes**; puedes elegir archivos antes de crear la ficha, y al guardarla primero se crea el registro y después se suben sus adjuntos a Dropbox. **Añadir revisión periódica en PDF** queda resaltado. Consulta [`CHANGELOG.md`](CHANGELOG.md) para el detalle.
 
 - **Datos de la cuenta:** Dropbox, dentro de la carpeta privada de la aplicación. El código publicado no incluye datos, adjuntos, tokens ni App Key.
 - **Compatibilidad:** requiere HTTPS para OAuth y para instalar la PWA.

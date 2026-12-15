@@ -13,9 +13,11 @@
     Clientes: ['client_id', 'name', 'tax_id', 'address', 'postal_code', 'municipality', 'province', 'phone', 'email', 'contact_person', 'notes', 'active', 'created_at'],
     Localizaciones: ['location_id', 'name', 'kind', 'active', 'notes', 'created_at', 'client_id', 'client_name', 'client_tax_id', 'maps_url'],
     Herramientas: ['tool_id', 'code', 'tracking_type', 'name', 'category', 'brand', 'model', 'serial', 'manufacture_date', 'purchase_date', 'expiry_date', 'expiry_ignored', 'attributes_json', 'notes', 'unit', 'minimum_stock', 'active', 'deactivated_at', 'deactivation_reason', 'source_file'],
-    Movimientos: ['movement_id', 'tool_id', 'effective_date', 'movement_type', 'from_location_id', 'to_location_id', 'quantity', 'responsible', 'due_date', 'notes', 'created_at'],
+    Movimientos: ['movement_id', 'tool_id', 'effective_date', 'movement_type', 'from_location_id', 'to_location_id', 'quantity', 'responsible', 'due_date', 'notes', 'created_at', 'reversal_of_movement_id'],
     Adjuntos: ['attachment_id', 'tool_id', 'kind', 'slot', 'dropbox_path', 'name', 'mime_type', 'size_bytes', 'created_at', 'performed_date'],
   };
+  const SUPPORTED_SCHEMA_MAJOR = 1;
+  const SUPPORTED_SCHEMA_MINOR = 4;
   const DEFAULT_PREFS = {
     appKey: '',
     workbookPath: '/Modelo_inventario.xlsx',
@@ -630,7 +632,7 @@
       from_location_id: from === null || from === '' ? null : Number(from),
       to_location_id: to === null || to === '' ? null : Number(to),
       quantity: number(qty, 1), responsible: clean(responsible, 120), due_date: clean(due, 10),
-      notes: clean(notes, 1500), created_at: isoNow(),
+      notes: clean(notes, 1500), created_at: isoNow(), reversal_of_movement_id: null,
     });
   }
   function movementName(doc, id) { return doc.locations.find(l => Number(l.location_id) === Number(id))?.name || ''; }
@@ -703,15 +705,27 @@
           latest_movement_date: last?.effective_date || '',
         };
       });
+    const reversedMovementIds = new Set(doc.movements
+      .filter(m => m.movement_type === 'revertido')
+      .map(m => idValue(m.reversal_of_movement_id))
+      .filter(id => Number.isSafeInteger(id) && id > 0));
     const movements = [...doc.movements].sort((a, b) => String(b.effective_date).localeCompare(String(a.effective_date)) || Number(b.movement_id) - Number(a.movement_id)).slice(0, 3000)
       .map(m => {
         const t = doc.tools.find(tool => Number(tool.tool_id) === Number(m.tool_id));
+        const fromLocationId = idValue(m.from_location_id);
+        const toLocationId = idValue(m.to_location_id);
+        const isReversed = reversedMovementIds.has(Number(m.movement_id));
+        const canReverse = t?.tracking_type === 'cantidad' && m.movement_type === 'salida'
+          && fromLocationId !== null && doc.locations.some(location => Number(location.location_id) === fromLocationId)
+          && toLocationId === null && number(m.quantity, 0) > 0 && !isReversed;
         return {
           id: Number(m.movement_id), tool_id: Number(m.tool_id), tool_code: t?.code || '', tool_name: t?.name || '',
           tracking_type: t?.tracking_type || 'individual', movement_type: m.movement_type, date: m.effective_date,
-          from_location_id: idValue(m.from_location_id), to_location_id: idValue(m.to_location_id),
-          from_name: movementName(doc, m.from_location_id), to_name: movementName(doc, m.to_location_id),
+          from_location_id: fromLocationId, to_location_id: toLocationId,
+          from_name: movementName(doc, m.from_location_id),
+          to_name: m.movement_type === 'salida' && toLocationId === null ? 'Salida de stock' : movementName(doc, m.to_location_id),
           quantity: number(m.quantity, 0), unit: t?.unit || 'ud.', responsible: m.responsible || '', due_date: m.due_date || '', notes: m.notes || '',
+          reversal_of_movement_id: idValue(m.reversal_of_movement_id), is_reversed: isReversed, can_reverse: canReverse,
         };
       });
     const activeIndividuals = tools.filter(t => t.active && t.tracking_type === 'individual');
@@ -730,14 +744,14 @@
         expired_count: tools.filter(t => t.expired).length,
       },
       import_notes: notes,
-      server: { version: '0.4.30', database_file: workbookPath.split('/').pop() || 'Modelo_inventario.xlsx' },
+      server: { version: '0.4.31', database_file: workbookPath.split('/').pop() || 'Modelo_inventario.xlsx' },
     };
   }
 
   function emptyDoc() {
     return {
       control: {
-        formato: 'ObraStock-XLSX-DB', schema_version: '1.3',
+        formato: 'ObraStock-XLSX-DB', schema_version: '1.4',
         ultima_modificacion_utc: isoNow(), revision: 'inicial', import_notes: '[]',
       },
       clients: [], locations: [], tools: [], movements: [], attachments: [],
@@ -764,8 +778,17 @@
     const controlRows = rowsToObjects(wb.Sheets.Control, HEADERS.Control);
     const control = Object.fromEntries(controlRows.map(r => [String(r.clave), String(r.valor ?? '')]));
     if (control.formato && control.formato !== 'ObraStock-XLSX-DB') throw new Error('Este archivo Excel no está preparado para la base de datos de ObraStock.');
+    const schemaVersion = String(control.schema_version || '1.0');
+    const schemaMatch = schemaVersion.match(/^(\d+)\.(\d+)$/);
+    if (!schemaMatch) throw new Error('El libro no identifica una versión válida del esquema XLSX. Revisa una copia de seguridad antes de continuar.');
+    const schemaMajor = Number(schemaMatch[1]), schemaMinor = Number(schemaMatch[2]);
+    if (schemaMajor > SUPPORTED_SCHEMA_MAJOR || (schemaMajor === SUPPORTED_SCHEMA_MAJOR && schemaMinor > SUPPORTED_SCHEMA_MINOR)) {
+      throw new Error(`Este libro usa el esquema XLSX ${schemaVersion}, más reciente que el compatible con esta versión de ObraStock (1.4). Actualiza ObraStock antes de abrirlo para no perder columnas.`);
+    }
+    const requiresReversalColumn = schemaMajor > SUPPORTED_SCHEMA_MAJOR
+      || (schemaMajor === SUPPORTED_SCHEMA_MAJOR && schemaMinor >= 4);
     return {
-      control: { ...emptyDoc().control, ...control },
+      control: { ...emptyDoc().control, ...control, schema_version:control.schema_version || '1.0' },
       clients: (wb.Sheets.Clientes ? rowsToObjects(wb.Sheets.Clientes, HEADERS.Clientes) : []).map(r => ({
         client_id: Number(r.client_id), name: String(r.name || ''), tax_id: String(r.tax_id || ''),
         address: String(r.address || ''), postal_code: String(r.postal_code || ''), municipality: String(r.municipality || ''),
@@ -785,11 +808,11 @@
         notes: String(r.notes || ''), unit: String(r.unit || 'unidades'), minimum_stock: number(r.minimum_stock, 0), active: yes(r.active),
         deactivated_at: String(r.deactivated_at || ''), deactivation_reason: String(r.deactivation_reason || ''), source_file: String(r.source_file || ''),
       })).filter(r => r.tool_id > 0),
-      movements: rowsToObjects(wb.Sheets.Movimientos, HEADERS.Movimientos).map(r => ({
+      movements: rowsToObjects(wb.Sheets.Movimientos, HEADERS.Movimientos, requiresReversalColumn ? [] : ['reversal_of_movement_id']).map(r => ({
         movement_id: Number(r.movement_id), tool_id: Number(r.tool_id), effective_date: String(r.effective_date || ''),
         movement_type: String(r.movement_type || ''), from_location_id: idValue(r.from_location_id), to_location_id: idValue(r.to_location_id),
         quantity: number(r.quantity, 0), responsible: String(r.responsible || ''), due_date: String(r.due_date || ''),
-        notes: String(r.notes || ''), created_at: String(r.created_at || ''),
+        notes: String(r.notes || ''), created_at: String(r.created_at || ''), reversal_of_movement_id: idValue(r.reversal_of_movement_id),
       })).filter(r => r.movement_id > 0 && r.tool_id > 0),
       attachments: rowsToObjects(wb.Sheets.Adjuntos, HEADERS.Adjuntos, ['performed_date']).map(r => ({
         attachment_id: Number(r.attachment_id), tool_id: Number(r.tool_id), kind: String(r.kind || ''), slot: Number(r.slot || 0),
@@ -799,7 +822,7 @@
     };
   }
   function serializeWorkbook(doc) {
-    const control = { ...doc.control, formato: 'ObraStock-XLSX-DB', schema_version: '1.3', ultima_modificacion_utc: isoNow() };
+    const control = { ...doc.control, formato: 'ObraStock-XLSX-DB', schema_version: '1.4', ultima_modificacion_utc: isoNow() };
     const wb = XLSX.utils.book_new();
     const add = (name, headers, objects) => {
       const rows = [headers, ...objects.map(o => headers.map(h => o[h] ?? ''))];
@@ -1081,6 +1104,43 @@
       }
       return { result: { ok: true }, changed: true };
     }
+    if (action === 'reverse_stock_outs') {
+      if (!Array.isArray(data.movement_ids) || !data.movement_ids.length) throw new Error('Selecciona al menos una salida de stock para revertir.');
+      if (data.movement_ids.length > 3000) throw new Error('La selección supera el máximo de 3.000 movimientos.');
+      const movementIds = data.movement_ids.map(value => asId(value, 'La selección contiene un movimiento no válido.'));
+      if (new Set(movementIds).size !== movementIds.length) throw new Error('La selección contiene movimientos repetidos.');
+      const day = validateDate(data.date || dateToday(), 'fecha de reversión');
+      const plans = movementIds.map(movementId => {
+        const original = doc.movements.find(m => Number(m.movement_id) === movementId);
+        if (!original) throw new Error(`No encuentro la salida de stock #${movementId}. Sincroniza el libro y vuelve a abrir la ficha.`);
+        if (original.movement_type !== 'salida' || idValue(original.to_location_id) !== null) throw new Error('Solo se pueden revertir movimientos de salida de stock.');
+        const tool = ensureTool(doc, original.tool_id);
+        if (tool.tracking_type !== 'cantidad') throw new Error('La salida seleccionada no pertenece a un artículo controlado por cantidades.');
+        if (doc.movements.some(m => m.movement_type === 'revertido' && idValue(m.reversal_of_movement_id) === movementId)) {
+          throw new Error(`La salida de stock #${movementId} ya fue revertida. Sincroniza el libro y actualiza la ficha.`);
+        }
+        const sourceId = idValue(original.from_location_id);
+        if (sourceId === null) throw new Error(`La salida de stock #${movementId} no tiene una localización de origen válida y no se puede revertir automáticamente.`);
+        const source = ensureLocation(doc, sourceId);
+        const quantity = number(original.quantity, 0);
+        if (quantity <= 0) throw new Error(`La salida de stock #${movementId} no tiene una cantidad válida.`);
+        const latest = latestMovement(doc, tool.tool_id);
+        if (latest && day < String(latest.effective_date || '')) throw new Error('La fecha actual es anterior al último movimiento de este artículo. No se puede añadir la reversión sin alterar el orden cronológico.');
+        return { movementId, original, tool, source, quantity };
+      });
+      const newMovementIds = [];
+      for (const plan of plans) {
+        const originalNote = clean(plan.original.notes, 1000);
+        const note = originalNote
+          ? `Reversión de salida de stock #${plan.movementId}. Nota original: ${originalNote}`
+          : `Reversión de salida de stock #${plan.movementId}.`;
+        addMovement(doc, plan.tool.tool_id, 'revertido', day, null, Number(plan.source.location_id), plan.quantity, note);
+        const reversal = doc.movements[doc.movements.length - 1];
+        reversal.reversal_of_movement_id = plan.movementId;
+        newMovementIds.push(Number(reversal.movement_id));
+      }
+      return { result:{ ok:true, reversed_count:plans.length, movement_ids:newMovementIds }, changed:true };
+    }
     if (action === 'deactivate_tool') {
       const tool = ensureTool(doc, data.tool_id);
       if (!yes(tool.active)) throw new Error('La herramienta ya está inactiva.');
@@ -1303,10 +1363,20 @@
         await loadWorkbook();
         throw workbookRevisionConflict(false, true);
       }
-      if (!options.skipBackup && (prefs.backupPolicy === 'before_each' || prefs.backupPolicy === 'daily' || prefs.backupPolicy === 'weekly')) {
+      const storedSchemaVersion = String(documentData.control?.schema_version || '1.0').match(/^(\d+)\.(\d+)$/);
+      const schemaMajor = storedSchemaVersion ? Number(storedSchemaVersion[1]) : 1;
+      const schemaMinor = storedSchemaVersion ? Number(storedSchemaVersion[2]) : 0;
+      const requiresSchemaMigrationBackup = schemaMajor < SUPPORTED_SCHEMA_MAJOR
+        || (schemaMajor === SUPPORTED_SCHEMA_MAJOR && schemaMinor < SUPPORTED_SCHEMA_MINOR);
+      if (!options.skipBackup && requiresSchemaMigrationBackup) {
+        await createBackup(true, { preserveExisting:true });
+        backupCompleted = true;
+      } else if (!options.skipBackup && (prefs.backupPolicy === 'before_each' || prefs.backupPolicy === 'daily' || prefs.backupPolicy === 'weekly')) {
         await createBackup(false, { preserveExisting:options.preserveExistingBackups === true });
         backupCompleted = true;
       }
+      nextDoc.control ||= {};
+      nextDoc.control.schema_version = '1.4';
       nextDoc.control.ultima_modificacion_utc = isoNow();
       const bytes = serializeWorkbook(nextDoc);
       workbookUploadStarted = true;

@@ -87,7 +87,7 @@ function kindLabel(kind) {
   return ({ almacen:'Almacén', taller:'Taller', obra:'Obra', otro:'Otro lugar' })[kind] || 'Localización';
 }
 function movementLabel(kind) {
-  return ({ alta:'Alta / asignación', traslado:'Traslado', entrada:'Entrada de stock', salida:'Salida de stock', baja:'Baja' })[kind] || kind || 'Movimiento';
+  return ({ alta:'Alta / asignación', traslado:'Traslado', entrada:'Entrada de stock', salida:'Salida de stock', revertido:'Revertido', baja:'Baja' })[kind] || kind || 'Movimiento';
 }
 function toolSubtitle(tool) {
   const details = [tool.brand, tool.model].filter(Boolean).join(' ');
@@ -1656,10 +1656,24 @@ function openDetail(id) {
       : `<span class="muted">Sin PDF</span>`;
     return `<tr><td class="detail-history-date">${formatDate(review.date)}</td><td class="detail-history-file-cell" title="${escapeHtml(previewName)}">${escapeHtml(previewName)}</td><td class="detail-history-action-cell">${previewButton}</td><td class="detail-history-action-cell"><div class="detail-history-actions"><button class="button button-secondary button-small detail-history-action-button" type="button" data-action="edit-review" data-id="${review.id}" aria-label="Editar revisión del ${formatDate(review.date)}">Editar</button><button class="button button-danger button-small detail-history-action-button" type="button" data-action="delete-review" data-id="${review.id}" aria-label="Eliminar revisión del ${formatDate(review.date)}">Eliminar</button></div></td></tr>`;
   }).join('');
+  const canManageStockReversals = tool.tracking_type === 'cantidad';
+  const eligibleReversalCount = history.filter(m => m.can_reverse).length;
+  const reversalStatusText = eligibleReversalCount
+    ? `${eligibleReversalCount} ${eligibleReversalCount === 1 ? 'salida pendiente' : 'salidas pendientes'} de reversión`
+    : 'No hay salidas de stock pendientes de reversión.';
+  const reversalToolbar = canManageStockReversals
+    ? `<div class="detail-reversal-toolbar"><label class="detail-reversal-mode" for="stockReversalModeToggle"><input id="stockReversalModeToggle" type="checkbox"> Seleccionar salidas para revertir</label><span class="detail-reversal-selection-status" id="stockReversalSelectionStatus">${reversalStatusText}</span></div>`
+    : '';
+  const reversalSelectionHeader = canManageStockReversals
+    ? '<th class="detail-reversal-selection-cell hidden" scope="col">Revertir</th>'
+    : '';
   const locationRows = history.map(m => {
     const destination = m.to_name || (m.movement_type === 'baja' ? 'Baja' : '—');
     const quantity = m.tracking_type === 'cantidad' ? `${formatNumber(m.quantity)} ${escapeHtml(m.unit)}` : '—';
-    return `<tr><td class="detail-history-date">${formatDate(m.date)}</td><td>${escapeHtml(movementLabel(m.movement_type))}</td><td>${escapeHtml(m.from_name || '—')}</td><td>${escapeHtml(destination)}</td><td>${quantity}</td><td>${escapeHtml(m.responsible || '—')}</td><td>${formatDate(m.due_date)}</td><td class="detail-history-notes">${escapeHtml(m.notes || '—')}</td></tr>`;
+    const reversalSelectionCell = canManageStockReversals
+      ? `<td class="detail-reversal-selection-cell hidden">${m.can_reverse ? `<input class="stock-reversal-row-checkbox" type="checkbox" data-stock-reversal-id="${m.id}" aria-label="Seleccionar salida del ${formatDate(m.date)}, ${formatNumber(m.quantity)} ${escapeHtml(m.unit)}, para revertir">` : ''}</td>`
+      : '';
+    return `<tr>${reversalSelectionCell}<td class="detail-history-date">${formatDate(m.date)}</td><td>${escapeHtml(movementLabel(m.movement_type))}</td><td>${escapeHtml(m.from_name || '—')}</td><td>${escapeHtml(destination)}</td><td>${quantity}</td><td>${escapeHtml(m.responsible || '—')}</td><td>${formatDate(m.due_date)}</td><td class="detail-history-notes">${escapeHtml(m.notes || '—')}</td></tr>`;
   }).join('');
   const reviewCount = reviews.length;
   const locationCount = history.length;
@@ -1672,6 +1686,10 @@ function openDetail(id) {
     if (tool.tracking_type === 'individual') controls += `<button class="button button-secondary button-small" data-action="reactivate-tool" data-id="${tool.id}" type="button">Reactivar</button>`;
     controls += `<button class="button button-danger button-small" data-action="delete-tool" data-id="${tool.id}" type="button">Eliminar definitivamente</button>`;
   }
+  const reversalButton = canManageStockReversals
+    ? `<button class="button button-primary button-small detail-reversal-button" id="reverseStockExitsButton" data-action="reverse-stock-exits" data-id="${tool.id}" type="button" disabled>Revertir</button>`
+    : '';
+  const detailFooterActions = `<div class="detail-modal-footer"><div class="detail-tool-actions">${controls}</div>${reversalButton}</div>`;
   const dataPanel = `<section class="detail-tab-panel" id="toolDetailPanelData" data-detail-panel="data" role="tabpanel" aria-labelledby="toolDetailTabData" tabindex="0">
     <div class="detail-grid">
       ${tool.tracking_type==='individual' ? `<div class="detail-field"><span>Ubicación actual</span><strong>${escapeHtml(currentText)}</strong></div><div class="detail-field"><span>Responsable</span><strong>${escapeHtml(tool.responsible || '—')}</strong></div><div class="detail-field"><span>Devolución prevista</span><strong>${formatDate(tool.due_date)}</strong></div><div class="detail-field"><span>Fecha de caducidad</span><strong>${formatDate(tool.expiry_date)}${tool.expiry_ignored ? ' · aviso silenciado' : ''}</strong></div>` : `<div class="detail-field"><span>Existencias totales</span><strong>${formatNumber(tool.total_stock)} ${escapeHtml(tool.unit)}</strong></div><div class="detail-field"><span>Stock mínimo</span><strong>${formatNumber(tool.minimum_stock)} ${escapeHtml(tool.unit)}</strong></div><div class="detail-field"><span>Tipo de control</span><strong>Por cantidades</strong></div>`}
@@ -1694,7 +1712,8 @@ function openDetail(id) {
   </section>`;
   const locationsPanel = `<section class="detail-tab-panel" id="toolDetailPanelLocations" data-detail-panel="locations" role="tabpanel" aria-labelledby="toolDetailTabLocations" tabindex="0" hidden>
     <div class="detail-tab-panel-heading"><div><h3>Historial de localizaciones y movimientos</h3><p>Ordenado desde el registro más reciente.</p></div><span class="detail-tab-record-count">${locationCount} ${locationCount === 1 ? 'registro' : 'registros'}</span></div>
-    ${locationCount ? `<div class="detail-history-table-wrap" role="region" aria-label="Tabla del historial de localizaciones y movimientos" tabindex="0"><table class="detail-history-table detail-location-table"><thead><tr><th scope="col">Fecha</th><th scope="col">Movimiento</th><th scope="col">Origen</th><th scope="col">Destino</th><th scope="col">Cantidad</th><th scope="col">Responsable</th><th scope="col">Devolución prevista</th><th scope="col">Observaciones</th></tr></thead><tbody>${locationRows}</tbody></table></div>` : `<div class="attachment-empty">No hay movimientos de esta ficha.</div>`}
+    ${reversalToolbar}
+    ${locationCount ? `<div class="detail-history-table-wrap" role="region" aria-label="Tabla del historial de localizaciones y movimientos" tabindex="0"><table class="detail-history-table detail-location-table" id="toolDetailMovementTable"><thead><tr>${reversalSelectionHeader}<th scope="col">Fecha</th><th scope="col">Movimiento</th><th scope="col">Origen</th><th scope="col">Destino</th><th scope="col">Cantidad</th><th scope="col">Responsable</th><th scope="col">Devolución prevista</th><th scope="col">Observaciones</th></tr></thead><tbody>${locationRows}</tbody></table></div>` : `<div class="attachment-empty">No hay movimientos de esta ficha.</div>`}
   </section>`;
   const tabs = `<div class="detail-tabs" role="tablist" aria-label="Secciones de la ficha de herramienta">
     <button class="detail-tab is-active" id="toolDetailTabData" type="button" role="tab" aria-selected="true" aria-controls="toolDetailPanelData" tabindex="0" data-detail-tab="data">Datos</button>
@@ -1703,9 +1722,62 @@ function openDetail(id) {
   </div>`;
   const body = `<div class="detail-top"><div><h3 class="detail-title">${escapeHtml(tool.name)}</h3><p class="detail-subtitle">${escapeHtml(tool.code || 'Sin código individual')}${tool.category ? ` · ${escapeHtml(tool.category)}` : ''}</p></div><div>${tool.active ? '<span class="status-chip active">Activa</span>' : '<span class="status-chip inactive">Inactiva</span>'}</div></div>
     ${tabs}${dataPanel}${reviewsPanel}${locationsPanel}`;
-  openModal({ title:'Ficha de herramienta', description:tool.tracking_type==='individual' ? `Código ${tool.code}` : 'Control de existencias por localización', body, wide:true, kicker:'FICHA E HISTORIAL', footerActions:controls });
+  openModal({ title:'Ficha de herramienta', description:tool.tracking_type==='individual' ? `Código ${tool.code}` : 'Control de existencias por localización', body, wide:true, kicker:'FICHA E HISTORIAL', footerActions:detailFooterActions });
 }
 
+function updateStockReversalSelectionUI(root = $('#modalRoot')) {
+  const mode = $('#stockReversalModeToggle', root);
+  if (!mode) return;
+  const active = mode.checked;
+  const checkboxes = $$('.stock-reversal-row-checkbox', root);
+  const available = checkboxes.length;
+  if (!active) checkboxes.forEach(input => { input.checked = false; });
+  root.querySelectorAll('.detail-reversal-selection-cell').forEach(cell => cell.classList.toggle('hidden', !active));
+  checkboxes.forEach(input => input.closest('tr')?.classList.toggle('is-reversal-selected', input.checked));
+  const selected = checkboxes.filter(input => input.checked).length;
+  const button = $('#reverseStockExitsButton', root);
+  if (button) button.disabled = !active || selected === 0;
+  const status = $('#stockReversalSelectionStatus', root);
+  if (!status) return;
+  if (!available) status.textContent = 'No hay salidas de stock pendientes de reversión.';
+  else if (active && selected) status.textContent = `${selected} ${selected === 1 ? 'salida seleccionada' : 'salidas seleccionadas'} para revertir`;
+  else if (active) status.textContent = `0 seleccionadas · ${available} ${available === 1 ? 'salida disponible' : 'salidas disponibles'}`;
+  else status.textContent = `${available} ${available === 1 ? 'salida pendiente' : 'salidas pendientes'} de reversión`;
+}
+async function reverseStockExitsAction(toolId) {
+  const tool = getTool(toolId);
+  const root = $('#modalRoot');
+  if (!tool || tool.tracking_type !== 'cantidad') return;
+  const selectedBoxes = $$('.stock-reversal-row-checkbox:checked', root);
+  const movementIds = selectedBoxes.map(input => Number(input.dataset.stockReversalId));
+  if (!movementIds.length) { toast('Activa el modo de selección y marca al menos una salida de stock.', 'error'); return; }
+  const selectedRows = state.movements.filter(m => movementIds.includes(Number(m.id)) && Number(m.tool_id) === Number(tool.id) && m.can_reverse);
+  if (selectedRows.length !== movementIds.length) { toast('La selección ha cambiado. Sincroniza y vuelve a marcar las salidas.', 'error'); return; }
+  const totalQuantity = selectedRows.reduce((sum, movement) => sum + Number(movement.quantity || 0), 0);
+  const confirmationAction = movementIds.length === 1 ? 'Se añadirá una fila nueva' : `Se añadirán ${movementIds.length} filas nuevas`;
+  const warning = `${confirmationAction} con el movimiento «Revertido», por un total de ${formatNumber(totalQuantity)} ${tool.unit}. Cada cantidad volverá a la localización de origen de su salida. Las salidas originales se conservarán intactas. ¿Continuar?`;
+  if (!window.confirm(warning)) return;
+  const button = $('#reverseStockExitsButton', root);
+  if (button) { button.disabled = true; button.textContent = 'Revirtiendo…'; }
+  try {
+    const result = await postAction('reverse_stock_outs', { movement_ids:movementIds, date:todayISO() });
+    await loadState({ useCurrent:true });
+    openDetail(tool.id);
+    $('#toolDetailTabLocations')?.click();
+    const reversedCount = Number(result?.reversed_count || movementIds.length);
+    toast(`Se añadió ${reversedCount === 1 ? 'un movimiento' : `${reversedCount} movimientos`} «Revertido». ${reversedCount === 1 ? 'La salida original se conservó.' : 'Las salidas originales se conservaron.'}`);
+  } catch (error) {
+    await loadState({ useCurrent:true, silent:true });
+    if (getTool(tool.id)) {
+      openDetail(tool.id);
+      $('#toolDetailTabLocations')?.click();
+    }
+    toast(error.message || 'No se pudieron revertir las salidas de stock.', 'error');
+  } finally {
+    const currentButton = $('#reverseStockExitsButton', $('#modalRoot'));
+    if (currentButton) { currentButton.textContent = 'Revertir'; updateStockReversalSelectionUI(); }
+  }
+}
 function openDetailForLocation(id) { openLocationModal(id); }
 function locationAction(id, active) {
   const location = getLocation(id);
@@ -2139,6 +2211,7 @@ async function handleAction(action, id) {
     case 'edit-review': openEditReview(id); break;
     case 'delete-review': await deleteReviewAction(id); break;
     case 'show-tool': openDetail(id); break;
+    case 'reverse-stock-exits': await reverseStockExitsAction(id); break;
     case 'assign-tool': openAssignmentModal(id || ''); break;
     case 'quantity-move': openQuantityMoveModal(id || ''); break;
     case 'deactivate-tool': openDeactivateTool(id); break;
@@ -2352,6 +2425,7 @@ $('#modalRoot').addEventListener('input', event => {
   if (event.target.closest?.('#inventoryReportFilters')) rememberInventoryReportFilterDraft();
 });
 $('#modalRoot').addEventListener('change', event => {
+  if (event.target.id === 'stockReversalModeToggle' || event.target.matches?.('.stock-reversal-row-checkbox')) updateStockReversalSelectionUI();
   if (event.target.closest?.('#inventoryReportFilters')) rememberInventoryReportFilterDraft();
 });
 $('#modalRoot').addEventListener('pointerdown', event => {

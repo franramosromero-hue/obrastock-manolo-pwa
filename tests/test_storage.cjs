@@ -47,10 +47,19 @@ assert.equal(doc.locations[0].client_id, null, 'Las localizaciones antiguas sin 
 assert.equal(doc.locations[0].maps_url, '', 'Los libros antiguos sin columna maps_url siguen siendo compatibles.');
 assert.equal(doc.tools.length, 2);
 assert.equal(doc.movements.length, 2);
+assert.equal(doc.movements[0].reversal_of_movement_id, null, 'Los libros antiguos sin la columna explícita siguen siendo compatibles.');
 assert.equal(doc.attachments.length, 0);
 assert.equal(state.tools.filter(t => t.active).length, 2);
 assert.equal(state.movements.length, 2);
 assert.equal(state.summary.active_locations, 2);
+const futureSchemaWorkbook = XLSX.read(bytes, { type:'array' });
+futureSchemaWorkbook.Sheets.Control = XLSX.utils.aoa_to_sheet([['clave','valor'],['formato','ObraStock-XLSX-DB'],['schema_version','1.5'],['import_notes','[]']]);
+const futureSchemaBytes = new Uint8Array(XLSX.write(futureSchemaWorkbook, { bookType:'xlsx', type:'array' }));
+assert.throws(() => parseWorkbook(futureSchemaBytes), /más reciente que el compatible/, 'Un cliente antiguo no debe guardar sobre columnas de un esquema posterior.');
+const mislabeledSchemaWorkbook = XLSX.read(bytes, { type:'array' });
+mislabeledSchemaWorkbook.Sheets.Control = XLSX.utils.aoa_to_sheet([['clave','valor'],['formato','ObraStock-XLSX-DB'],['schema_version','1.4'],['import_notes','[]']]);
+const mislabeledSchemaBytes = new Uint8Array(XLSX.write(mislabeledSchemaWorkbook, { bookType:'xlsx', type:'array' }));
+assert.throws(() => parseWorkbook(mislabeledSchemaBytes), /reversal_of_movement_id/, 'Un libro que declara 1.4 no debe aceptar una hoja Movimientos a medias.');
 const legacyAttachmentWorkbook = XLSX.read(bytes, { type:'array' });
 legacyAttachmentWorkbook.Sheets.Adjuntos = XLSX.utils.aoa_to_sheet([
   ['attachment_id','tool_id','kind','slot','dropbox_path','name','mime_type','size_bytes','created_at'],
@@ -82,7 +91,7 @@ assert.equal(attachmentState.reviews.at(-1).date, '2025-02-01');
 const attachmentRoundtrip = parseWorkbook(serializeWorkbook(doc));
 assert.equal(attachmentRoundtrip.attachments.length, 27);
 assert.equal(attachmentRoundtrip.attachments.find(item => item.kind === 'review').performed_date, '2025-02-01');
-assert.equal(attachmentRoundtrip.control.schema_version, '1.3');
+assert.equal(attachmentRoundtrip.control.schema_version, '1.4');
 const reviewEditDoc = JSON.parse(JSON.stringify(doc));
 const updatedReview = mutateDoc(reviewEditDoc, 'update_review', { attachment_id:3, performed_date:'2025-02-02' });
 assert.equal(updatedReview.result.attachment_id,3);
@@ -93,7 +102,7 @@ assert.equal(removedReview.result.deleted_review_id,3);
 assert.equal(removedReview.result.removed_path,'/Adjuntos/revision-1.pdf');
 assert.equal(reviewEditDoc.attachments.filter(item=>item.kind==='review').length,24,'Eliminar una revisión debe quitar solo la fila elegida.');
 assert.equal(reviewEditDoc.attachments.some(item=>item.attachment_id===4),true,'Las demás revisiones deben conservarse.');
-assert.equal(parseWorkbook(serializeWorkbook(reviewEditDoc)).control.schema_version,'1.3','La edición y eliminación de revisiones no debe cambiar el esquema XLSX.');
+assert.equal(parseWorkbook(serializeWorkbook(reviewEditDoc)).control.schema_version,'1.4','El libro se serializa con el esquema actualizado, sin perder el historial de revisiones.');
 assert.throws(()=>mutateDoc(reviewEditDoc,'delete_review',{attachment_id:999}),/ya no está disponible/,'No debe aceptar una revisión inexistente.');
 const attachmentWorkbook = XLSX.read(serializeWorkbook(doc), { type:'array' });
 assert.deepEqual(XLSX.utils.sheet_to_json(attachmentWorkbook.Sheets.Adjuntos, { header:1 })[0], ['attachment_id','tool_id','kind','slot','dropbox_path','name','mime_type','size_bytes','created_at','performed_date']);
@@ -156,6 +165,53 @@ assert.ok(archiveBlocked, 'No debe permitir desactivar una localización con sto
 mutateDoc(doc, 'move_quantity', { tool_id:qtyTool.tool_id, mode:'out', from_location_id:newLocation, quantity:3, date:'2026-12-11' });
 mutateDoc(doc, 'set_location_active', { id:newLocation, active:false });
 assert.equal(getState(doc, '/Modelo_inventario.xlsx').locations.find(l => l.id === newLocation).active, false);
+
+// Revertir salidas crea filas correctivas vinculadas, conserva las originales y bloquea una segunda reversión.
+doc = freshDoc();
+const reversalDay = new Date().toISOString().slice(0, 10);
+const stockTool = doc.tools.find(tool => tool.tracking_type === 'cantidad');
+const exitOne = mutateDoc(doc, 'move_quantity', { tool_id:stockTool.tool_id, mode:'out', from_location_id:1, quantity:2, date:reversalDay, notes:'Salida accidental' });
+const firstExitId = doc.movements[doc.movements.length - 1].movement_id;
+const exitOneSnapshot = JSON.stringify(doc.movements[doc.movements.length - 1]);
+const exitTwo = mutateDoc(doc, 'move_quantity', { tool_id:stockTool.tool_id, mode:'out', from_location_id:1, quantity:1, date:reversalDay, notes:'Otra salida' });
+const secondExitId = doc.movements[doc.movements.length - 1].movement_id;
+const beforeReversalCount = doc.movements.length;
+let reversalState = getState(doc, '/Modelo_inventario.xlsx');
+assert.equal(reversalState.movements.find(movement => movement.id === firstExitId).to_name, 'Salida de stock', 'La salida se presenta como destino sin crear una localización ficticia.');
+assert.equal(reversalState.movements.find(movement => movement.id === firstExitId).can_reverse, true);
+assert.equal(reversalState.movements.find(movement => movement.id === secondExitId).can_reverse, true);
+assert.equal(reversalState.movements.find(movement => movement.id === 1).can_reverse, false, 'Las entradas no se pueden seleccionar para revertir.');
+assert.equal(doc.locations.length, 2, 'Representar la salida no añade una localización.');
+const reversalOne = mutateDoc(doc, 'reverse_stock_outs', { movement_ids:[firstExitId] });
+assert.equal(reversalOne.result.reversed_count, 1);
+assert.equal(doc.movements.length, beforeReversalCount + 1, 'La reversión añade exactamente una fila nueva.');
+assert.equal(JSON.stringify(doc.movements.find(movement => movement.movement_id === firstExitId)), exitOneSnapshot, 'La fila original permanece intacta.');
+let correctiveRow = doc.movements.find(movement => movement.movement_id === reversalOne.result.movement_ids[0]);
+assert.equal(correctiveRow.movement_type, 'revertido');
+assert.equal(correctiveRow.from_location_id, null);
+assert.equal(correctiveRow.to_location_id, 1, 'La cantidad vuelve a la localización de origen de la salida.');
+assert.equal(correctiveRow.quantity, 2);
+assert.equal(correctiveRow.reversal_of_movement_id, firstExitId);
+reversalState = getState(doc, '/Modelo_inventario.xlsx');
+assert.equal(reversalState.movements.find(movement => movement.id === firstExitId).is_reversed, true);
+assert.equal(reversalState.movements.find(movement => movement.id === firstExitId).can_reverse, false, 'Tras una reversión desaparece la casilla de selección de esa salida.');
+assert.equal(reversalState.tools.find(tool => tool.id === stockTool.tool_id).stock_by_location['1'], 4);
+const beforeRejectedBulk = doc.movements.length;
+assert.throws(() => mutateDoc(doc, 'reverse_stock_outs', { movement_ids:[firstExitId, secondExitId] }), /ya fue revertida/, 'Una selección mixta con una salida ya revertida debe rechazarse de forma atómica.');
+assert.equal(doc.movements.length, beforeRejectedBulk, 'Un lote rechazado no debe dejar reversiones parciales.');
+assert.equal(getState(doc, '/Modelo_inventario.xlsx').movements.find(movement => movement.id === secondExitId).can_reverse, true);
+const reversalTwo = mutateDoc(doc, 'reverse_stock_outs', { movement_ids:[secondExitId] });
+assert.equal(reversalTwo.result.reversed_count, 1);
+assert.throws(() => mutateDoc(doc, 'reverse_stock_outs', { movement_ids:[firstExitId] }), /ya fue revertida/, 'No se debe permitir revertir dos veces la misma salida.');
+assert.equal(getState(doc, '/Modelo_inventario.xlsx').tools.find(tool => tool.id === stockTool.tool_id).stock_by_location['1'], 5, 'El saldo vuelve exactamente a la cantidad previa a las dos salidas.');
+const reversalWorkbookBytes = serializeWorkbook(doc);
+const reversalWorkbook = XLSX.read(reversalWorkbookBytes, { type:'array' });
+const reversalHeaders = XLSX.utils.sheet_to_json(reversalWorkbook.Sheets.Movimientos, { header:1 })[0];
+assert.ok(reversalHeaders.includes('reversal_of_movement_id'));
+assert.equal(XLSX.utils.sheet_to_json(reversalWorkbook.Sheets.Control, { header:1 }).find(row => row[0] === 'schema_version')[1], '1.4');
+const reversalRoundtrip = parseWorkbook(reversalWorkbookBytes);
+assert.equal(reversalRoundtrip.movements.find(movement => movement.movement_id === reversalOne.result.movement_ids[0]).reversal_of_movement_id, firstExitId);
+assert.equal(getState(reversalRoundtrip, '/Modelo_inventario.xlsx').movements.find(movement => movement.id === firstExitId).can_reverse, false);
 
 // Caducidad, ignorar aviso y archivo XLSX de vuelta.
 doc = freshDoc();
@@ -260,7 +316,7 @@ assert.equal(doc.locations.find(location => location.location_id === historicalL
 assert.equal(doc.locations.find(location => location.location_id === historicalLocationId).client_tax_id, 'CIF-HISTÓRICO-01');
 const historyAfterLocationEdit = JSON.stringify(queryLocation(doc, { location_id:historicalLocationId, date:'2026-12-09' }));
 const clientDeletionRoundtrip = parseWorkbook(serializeWorkbook(doc));
-assert.equal(clientDeletionRoundtrip.control.schema_version, '1.3', 'El esquema 1.3 incorpora la fecha realizada de cada revisión.');
+assert.equal(clientDeletionRoundtrip.control.schema_version, '1.4', 'El esquema 1.4 incorpora el vínculo de las reversiones de salidas.');
 assert.equal(clientDeletionRoundtrip.clients.some(client => client.client_id === clientToDelete), false);
 assert.equal(clientDeletionRoundtrip.locations.find(location => location.location_id === historicalLocationId).client_id, null);
 assert.equal(clientDeletionRoundtrip.locations.find(location => location.location_id === historicalLocationId).client_name, 'Nombre histórico anterior');
@@ -310,7 +366,7 @@ for (const [sheet, headers] of Object.entries({
   Control:['clave','valor'], Clientes:['client_id','name','tax_id','address','postal_code','municipality','province','phone','email','contact_person','notes','active','created_at'],
   Localizaciones:['location_id','name','kind','active','notes','created_at','client_id','client_name','client_tax_id','maps_url'],
   Herramientas:['tool_id','code','tracking_type','name','category','brand','model','serial','manufacture_date','purchase_date','expiry_date','expiry_ignored','attributes_json','notes','unit','minimum_stock','active','deactivated_at','deactivation_reason','source_file'],
-  Movimientos:['movement_id','tool_id','effective_date','movement_type','from_location_id','to_location_id','quantity','responsible','due_date','notes','created_at'],
+  Movimientos:['movement_id','tool_id','effective_date','movement_type','from_location_id','to_location_id','quantity','responsible','due_date','notes','created_at','reversal_of_movement_id'],
   Adjuntos:['attachment_id','tool_id','kind','slot','dropbox_path','name','mime_type','size_bytes','created_at','performed_date'],
 })) assert.deepEqual(XLSX.utils.sheet_to_json(resetWorkbook.Sheets[sheet], { header:1 })[0], headers, `El reinicio debe mantener los encabezados de ${sheet}.`);
 assert.equal(parseWorkbook(serializeWorkbook(doc)).control.import_notes, '[]');
