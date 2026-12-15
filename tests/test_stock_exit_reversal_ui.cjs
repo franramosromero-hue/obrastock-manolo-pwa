@@ -16,6 +16,17 @@ assert.match(detail, /m\.can_reverse \? `<input class="stock-reversal-row-checkb
 assert.match(detail, /id="reverseStockExitsButton" data-action="reverse-stock-exits"[\s\S]*?type="button" hidden disabled>Revertir/, 'El botón Revertir debe estar oculto y desactivado al abrir la ficha.');
 assert.match(app, /const reversalButton = \$\('#reverseStockExitsButton', root\);\s*if \(reversalButton\) reversalButton\.hidden = selected !== 'locations';/, 'El botón debe aparecer solo en Localizaciones y movimientos y ocultarse al cambiar de pestaña.');
 assert.match(css, /\.detail-reversal-button\[hidden\]\{display:none!important\}/, 'El estado oculto debe prevalecer sobre los estilos de botón.');
+assert.match(app, /function movementLocationIsStockExit\(movement, side\)[\s\S]*?side === 'from'[\s\S]*?movement\.movement_type === 'revertido' && Number\(movement\.reversal_of_movement_id\) > 0[\s\S]*?movement\.movement_type === 'salida' && movement\.to_location_id == null/, 'La reversión debe mostrar el marcador de salida en origen sin asignar una localización.');
+assert.match(app, /function movementLocationHtml\([\s\S]*?movement-stock-exit-label/, 'El marcador «Salida de stock» debe renderizarse como etiqueta de presentación.');
+assert.match(app, /function movementTypeHtml\([\s\S]*?movement\.movement_type === 'salida'[\s\S]*?movement-stock-exit-label[\s\S]*?movement\.movement_type === 'revertido'[\s\S]*?movement-reverted-highlight/, 'Las salidas se resaltan en rojo y las reversiones en amarillo en las tablas.');
+assert.match(app, /const recentRows = [\s\S]*?movementTypeHtml\(m\)[\s\S]*?movementLocationHtml\(m, 'from'\)[\s\S]*?movementLocationHtml\(m, 'to'\)/, 'El resumen debe usar las etiquetas coloreadas en su tabla de movimientos.');
+const movementRowsStart = app.indexOf('function renderMovementRows()');
+const movementRowsEnd = app.indexOf('function renderQueries()', movementRowsStart);
+const movementRows = app.slice(movementRowsStart, movementRowsEnd);
+assert.match(movementRows, /movementTypeHtml\(m, true\)[\s\S]*?movementLocationHtml\(m, 'from'\)[\s\S]*?movementLocationHtml\(m, 'to'/, 'La tabla general de movimientos debe usar las etiquetas coloreadas.');
+assert.match(detail, /const origin = movementLocationHtml\(m, 'from'\);[\s\S]*?const destination = movementLocationHtml\(m, 'to'[\s\S]*?movementTypeHtml\(m\)/, 'La tabla de la ficha debe mostrar la salida en origen de la reversión y colorear ambas etiquetas.');
+assert.match(css, /\.movement-stock-exit-label\{color:var\(--red\);/, 'Solo la frase «Salida de stock» debe usar el tono rojizo.');
+assert.match(css, /\.movement-reverted-highlight\{[\s\S]*?background:var\(--amber-wash\)[\s\S]*?color:var\(--amber\)/, 'El tipo de movimiento «Revertido» debe llevar un resaltado amarillento.');
 assert.match(detail, /detailFooterActions[\s\S]*?footerActions:detailFooterActions/, 'La acción Revertir debe quedar en el pie de la ficha junto a Cerrar.');
 assert.match(app, /function updateStockReversalSelectionUI\([\s\S]*?classList\.toggle\('hidden', !active\)[\s\S]*?button\.disabled = !active \|\| selected === 0/, 'El modo debe mostrar/ocultar las casillas y habilitar Revertir solo con una selección.');
 assert.match(app, /function reverseStockExitsAction\([\s\S]*?window\.confirm\([\s\S]*?postAction\('reverse_stock_outs', \{ movement_ids:movementIds, date:todayISO\(\) \}\)/, 'La acción debe confirmar y guardar en una única operación las salidas seleccionadas.');

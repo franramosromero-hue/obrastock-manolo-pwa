@@ -89,6 +89,29 @@ function kindLabel(kind) {
 function movementLabel(kind) {
   return ({ alta:'Alta / asignación', traslado:'Traslado', entrada:'Entrada de stock', salida:'Salida de stock', revertido:'Revertido', baja:'Baja' })[kind] || kind || 'Movimiento';
 }
+function movementLocationIsStockExit(movement, side) {
+  if (side === 'from') return movement.movement_type === 'revertido' && Number(movement.reversal_of_movement_id) > 0;
+  return side === 'to' && movement.movement_type === 'salida' && movement.to_location_id == null;
+}
+function movementLocationText(movement, side, fallback = '—') {
+  if (movementLocationIsStockExit(movement, side)) return 'Salida de stock';
+  const name = side === 'from' ? movement.from_name : movement.to_name;
+  return name || fallback;
+}
+function movementLocationHtml(movement, side, fallback = '—') {
+  const label = movementLocationText(movement, side, fallback);
+  return movementLocationIsStockExit(movement, side)
+    ? `<span class="movement-stock-exit-label">${escapeHtml(label)}</span>`
+    : escapeHtml(label);
+}
+function movementTypeHtml(movement, useStatusChip = false) {
+  const label = escapeHtml(movementLabel(movement.movement_type));
+  if (movement.movement_type === 'salida') return `<span class="movement-stock-exit-label">${label}</span>`;
+  if (movement.movement_type === 'revertido') return `<span class="movement-reverted-highlight">${label}</span>`;
+  return useStatusChip
+    ? `<span class="status-chip ${movement.movement_type === 'baja' ? 'inactive' : ''}">${label}</span>`
+    : label;
+}
 function toolSubtitle(tool) {
   const details = [tool.brand, tool.model].filter(Boolean).join(' ');
   const serial = tool.serial ? `Serie ${tool.serial}` : '';
@@ -609,8 +632,8 @@ function renderDashboard() {
   const recentRows = recent.length ? recent.map(m => `<tr>
       <td>${formatDate(m.date)}</td>
       <td><div class="cell-primary">${escapeHtml(m.tool_name)}</div><div class="cell-secondary">${escapeHtml(m.tool_code || (m.tracking_type === 'cantidad' ? 'Control por cantidad' : ''))}</div></td>
-      <td>${escapeHtml(movementLabel(m.movement_type))}</td>
-      <td><span class="muted">${escapeHtml(m.from_name || '—')} → ${escapeHtml(m.to_name || '—')}</span></td>
+      <td>${movementTypeHtml(m)}</td>
+      <td><span class="muted">${movementLocationHtml(m, 'from')} → ${movementLocationHtml(m, 'to')}</span></td>
       <td>${m.tracking_type === 'cantidad' ? `${formatNumber(m.quantity)} ${escapeHtml(m.unit)}` : '1 ud.'}</td>
     </tr>`).join('') : `<tr><td colspan="5"><div class="empty-state"><strong>Aún no hay movimientos</strong><p>Al asignar una herramienta o registrar stock, aparecerá aquí su historial.</p></div></td></tr>`;
   const unlocated = activeIndividuals.filter(t => !t.current_location_id).length;
@@ -881,7 +904,7 @@ function renderMovementRows() {
   const tbody = $('#movementRows');
   if (!tbody) return;
   const q = normalize(movementQuery);
-  const filtered = state.movements.filter(m => normalize([m.tool_code,m.tool_name,m.from_name,m.to_name,m.notes,m.responsible,movementLabel(m.movement_type)].join(' ')).includes(q));
+  const filtered = state.movements.filter(m => normalize([m.tool_code,m.tool_name,movementLocationText(m, 'from', ''),movementLocationText(m, 'to', ''),m.notes,m.responsible,movementLabel(m.movement_type)].join(' ')).includes(q));
   const count = $('#movementCount');
   if (count) count.textContent = `${filtered.length} movimientos`;
   if (!filtered.length) {
@@ -890,8 +913,8 @@ function renderMovementRows() {
   }
   tbody.innerHTML = filtered.map(m => `<tr>
     <td>${formatDate(m.date)}</td><td><div class="cell-primary">${escapeHtml(m.tool_name)}</div><div class="cell-secondary">${escapeHtml(m.tool_code || 'Por cantidad')}</div></td>
-    <td><span class="status-chip ${m.movement_type==='baja'?'inactive':''}">${escapeHtml(movementLabel(m.movement_type))}</span></td>
-    <td>${escapeHtml(m.from_name || '—')}</td><td>${escapeHtml(m.to_name || (m.movement_type==='baja' ? 'Baja' : '—'))}</td>
+    <td>${movementTypeHtml(m, true)}</td>
+    <td>${movementLocationHtml(m, 'from')}</td><td>${movementLocationHtml(m, 'to', m.movement_type === 'baja' ? 'Baja' : '—')}</td>
     <td>${m.tracking_type === 'cantidad' ? `${formatNumber(m.quantity)} ${escapeHtml(m.unit)}` : '1 ud.'}</td>
     <td>${m.responsible ? `<div class="cell-primary">${escapeHtml(m.responsible)}</div>` : ''}<div class="cell-secondary" style="max-width:250px;white-space:normal">${m.due_date ? `Devolución: ${formatDate(m.due_date)} · ` : ''}${escapeHtml(m.notes || '—')}</div></td>
   </tr>`).join('');
@@ -1668,12 +1691,13 @@ function openDetail(id) {
     ? '<th class="detail-reversal-selection-cell hidden" scope="col">Revertir</th>'
     : '';
   const locationRows = history.map(m => {
-    const destination = m.to_name || (m.movement_type === 'baja' ? 'Baja' : '—');
     const quantity = m.tracking_type === 'cantidad' ? `${formatNumber(m.quantity)} ${escapeHtml(m.unit)}` : '—';
     const reversalSelectionCell = canManageStockReversals
       ? `<td class="detail-reversal-selection-cell hidden">${m.can_reverse ? `<input class="stock-reversal-row-checkbox" type="checkbox" data-stock-reversal-id="${m.id}" aria-label="Seleccionar salida del ${formatDate(m.date)}, ${formatNumber(m.quantity)} ${escapeHtml(m.unit)}, para revertir">` : ''}</td>`
       : '';
-    return `<tr>${reversalSelectionCell}<td class="detail-history-date">${formatDate(m.date)}</td><td>${escapeHtml(movementLabel(m.movement_type))}</td><td>${escapeHtml(m.from_name || '—')}</td><td>${escapeHtml(destination)}</td><td>${quantity}</td><td>${escapeHtml(m.responsible || '—')}</td><td>${formatDate(m.due_date)}</td><td class="detail-history-notes">${escapeHtml(m.notes || '—')}</td></tr>`;
+    const origin = movementLocationHtml(m, 'from');
+    const destination = movementLocationHtml(m, 'to', m.movement_type === 'baja' ? 'Baja' : '—');
+    return `<tr>${reversalSelectionCell}<td class="detail-history-date">${formatDate(m.date)}</td><td>${movementTypeHtml(m)}</td><td>${origin}</td><td>${destination}</td><td>${quantity}</td><td>${escapeHtml(m.responsible || '—')}</td><td>${formatDate(m.due_date)}</td><td class="detail-history-notes">${escapeHtml(m.notes || '—')}</td></tr>`;
   }).join('');
   const reviewCount = reviews.length;
   const locationCount = history.length;

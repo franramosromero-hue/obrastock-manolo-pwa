@@ -149,6 +149,8 @@ tbody tr:hover{background:rgba(255,255,255,.018)}
 .status-chip.active{background:rgba(86,214,189,.08);border-color:rgba(86,214,189,.18);color:#9de6d5}
 .status-chip.inactive{background:rgba(240,132,132,.07);border-color:rgba(240,132,132,.18);color:#f0a4a4}
 .status-chip.warning{background:var(--amber-wash);border-color:rgba(241,189,103,.2);color:#f1c982}
+.movement-stock-exit-label{color:var(--red);font-weight:750}
+.movement-reverted-highlight{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border:1px solid rgba(241,189,103,.26);border-radius:999px;background:var(--amber-wash);color:var(--amber);font-size:9px;font-weight:750;line-height:1.3;white-space:nowrap}
 .kind-chip.quantity{color:#c4b2f6;border-color:rgba(181,155,238,.2);background:rgba(181,155,238,.08)}
 .kind-chip.individual{color:#9fc4ee;border-color:rgba(127,181,236,.2);background:rgba(127,181,236,.08)}
 .muted{color:var(--muted);font-size:10px}

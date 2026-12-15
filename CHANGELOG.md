@@ -6,7 +6,7 @@
 - Añadida en **Localizaciones y movimientos** la casilla de selección de salidas de stock. Solo se pueden marcar salidas pendientes; entradas, traslados y otros movimientos no se ofrecen para revertir. **Revertir** empieza desactivado y se habilita al marcar una o varias salidas.
 - **Revertir** permanece oculto en **Datos** y **Revisiones**; solo se muestra al entrar en **Localizaciones y movimientos** y vuelve a ocultarse al cambiar a otra pestaña.
 - La reversión conserva intactas las filas originales y añade una fila por cada salida, con movimiento **Revertido**, la misma cantidad y como destino la localización de origen. `reversal_of_movement_id` vincula cada fila correctiva con su salida e impide revertirla dos veces.
-- Las salidas muestran **Salida de stock** como destino de presentación, sin crear localización ficticia ni alterar el destino vacío de la fila original.
+- En las tablas, **Salida de stock** aparece en rojo como destino de la salida y como origen visible de su reversión; **Revertido** lleva un resaltado amarillento. Son etiquetas de presentación: las salidas conservan `to_location_id` vacío y las reversiones `from_location_id` vacío, por lo que no se inventan localizaciones ni cambia el cálculo del stock.
 - El esquema XLSX pasa de 1.3 a 1.4 por la nueva columna de `Movimientos`. Los libros antiguos siguen siendo legibles; el primer guardado migra con una copia completa previa, incluso con política de copias manual, y mantiene el control estricto de revisión.
 - Pruebas sintéticas de almacenamiento, migración, selección, guardado condicional y conflicto de Dropbox simulado. No se realizaron operaciones reales en Dropbox ni en Google Drive.
 
