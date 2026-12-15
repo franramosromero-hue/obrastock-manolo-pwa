@@ -1687,7 +1687,7 @@ function openDetail(id) {
     controls += `<button class="button button-danger button-small" data-action="delete-tool" data-id="${tool.id}" type="button">Eliminar definitivamente</button>`;
   }
   const reversalButton = canManageStockReversals
-    ? `<button class="button button-primary button-small detail-reversal-button" id="reverseStockExitsButton" data-action="reverse-stock-exits" data-id="${tool.id}" type="button" disabled>Revertir</button>`
+    ? `<button class="button button-primary button-small detail-reversal-button" id="reverseStockExitsButton" data-action="reverse-stock-exits" data-id="${tool.id}" type="button" hidden disabled>Revertir</button>`
     : '';
   const detailFooterActions = `<div class="detail-modal-footer"><div class="detail-tool-actions">${controls}</div>${reversalButton}</div>`;
   const dataPanel = `<section class="detail-tab-panel" id="toolDetailPanelData" data-detail-panel="data" role="tabpanel" aria-labelledby="toolDetailTabData" tabindex="0">
@@ -2327,6 +2327,8 @@ $('#modalRoot').addEventListener('click', event => {
     root.querySelectorAll('[data-detail-panel]').forEach(panel => {
       panel.hidden = panel.dataset.detailPanel !== selected;
     });
+    const reversalButton = $('#reverseStockExitsButton', root);
+    if (reversalButton) reversalButton.hidden = selected !== 'locations';
     return;
   }
   const formTab = event.target.closest('[data-form-tab]');

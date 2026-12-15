@@ -13,7 +13,9 @@ assert.match(app, /revertido:'Revertido'/, 'El movimiento correctivo debe mostra
 assert.match(detail, /id="stockReversalModeToggle" type="checkbox"[^>]*> Seleccionar salidas para revertir/, 'La ficha debe ofrecer una casilla explícita para activar el modo de selección.');
 assert.match(detail, /class="detail-reversal-selection-cell hidden" scope="col"/, 'La columna de selección debe permanecer oculta al abrir la ficha.');
 assert.match(detail, /m\.can_reverse \? `<input class="stock-reversal-row-checkbox"/, 'Solo las filas elegibles deben recibir casillas; los demás movimientos quedan sin control.');
-assert.match(detail, /id="reverseStockExitsButton" data-action="reverse-stock-exits"[\s\S]*?disabled>Revertir/, 'El botón Revertir debe aparecer desactivado inicialmente.');
+assert.match(detail, /id="reverseStockExitsButton" data-action="reverse-stock-exits"[\s\S]*?type="button" hidden disabled>Revertir/, 'El botón Revertir debe estar oculto y desactivado al abrir la ficha.');
+assert.match(app, /const reversalButton = \$\('#reverseStockExitsButton', root\);\s*if \(reversalButton\) reversalButton\.hidden = selected !== 'locations';/, 'El botón debe aparecer solo en Localizaciones y movimientos y ocultarse al cambiar de pestaña.');
+assert.match(css, /\.detail-reversal-button\[hidden\]\{display:none!important\}/, 'El estado oculto debe prevalecer sobre los estilos de botón.');
 assert.match(detail, /detailFooterActions[\s\S]*?footerActions:detailFooterActions/, 'La acción Revertir debe quedar en el pie de la ficha junto a Cerrar.');
 assert.match(app, /function updateStockReversalSelectionUI\([\s\S]*?classList\.toggle\('hidden', !active\)[\s\S]*?button\.disabled = !active \|\| selected === 0/, 'El modo debe mostrar/ocultar las casillas y habilitar Revertir solo con una selección.');
 assert.match(app, /function reverseStockExitsAction\([\s\S]*?window\.confirm\([\s\S]*?postAction\('reverse_stock_outs', \{ movement_ids:movementIds, date:todayISO\(\) \}\)/, 'La acción debe confirmar y guardar en una única operación las salidas seleccionadas.');
